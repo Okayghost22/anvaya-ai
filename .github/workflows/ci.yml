@@ -81,7 +81,7 @@ jobs:
 
   playwright-e2e:
     name: Playwright Browser E2E (Chromium)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [backend-tests, frontend-checks]
     env:
       DATABASE_URL: sqlite:///./anvaya_test.db
@@ -111,22 +111,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      - name: Install Playwright Chromium browser
-        working-directory: backend
-        run: |
-          if ! out=$(python -m playwright install chromium 2>&1); then
-            echo "$out"
-            echo "::error::playwright install failed: $(echo "$out" | tail -n 5 | tr '\n' ' ')"
-            exit 1
-          fi
-
-      - name: Install Playwright Chromium OS dependencies
+      - name: Install Playwright Chromium & OS dependencies
         working-directory: backend
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
           sudo apt-get update
-          sudo env "PATH=$PATH" DEBIAN_FRONTEND=noninteractive python -m playwright install-deps chromium
+          python -m playwright install --with-deps chromium
 
       - name: Install frontend dependencies
         working-directory: frontend
