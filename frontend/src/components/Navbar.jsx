@@ -1,6 +1,7 @@
 
 import { NavLink } from "react-router-dom";
-import { Database, ChartNoAxesCombined } from "lucide-react";
+import { Database, ChartNoAxesCombined, Sparkles, FileText } from "lucide-react";
+
 
 function Navbar() {
     return (
@@ -10,6 +11,11 @@ function Navbar() {
             </a>
 
             <div className="nav-links">
+                <NavLink to="/ai-insights" className="nav-link">
+                    <Sparkles size={16} />
+                    <span>AI Insights</span>
+                </NavLink>
+
                 <NavLink to="/workspace" className={({ isActive }) =>
                     isActive ? "nav-link active" : "nav-link"
                 }>
@@ -20,6 +26,15 @@ function Navbar() {
                     isActive ? "nav-link active" : "nav-link"
                 }>
                     <ChartNoAxesCombined size={16} /> Business Analytics
+                </NavLink>
+                <NavLink
+                    to="/reports"
+                    className={({ isActive }) =>
+                        isActive ? "nav-link active" : "nav-link"
+                    }
+                >
+                    <FileText size={16} />
+                    Reports
                 </NavLink>
             </div>
 

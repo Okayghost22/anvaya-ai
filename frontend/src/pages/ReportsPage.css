@@ -1,0 +1,339 @@
+.reports-page {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 48px 6%;
+    color: #18232d;
+}
+
+.reports-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 38px;
+}
+
+.reports-eyebrow,
+.reports-section-heading span,
+.report-preview-toolbar>div>span {
+    font-size: 10px;
+    letter-spacing: 2px;
+    color: #a06d54;
+    font-weight: 700;
+}
+
+.reports-header h1 {
+    font-family: Georgia, serif;
+    font-size: clamp(36px, 5vw, 54px);
+    font-weight: 400;
+    margin: 12px 0;
+}
+
+.reports-header h1 span {
+    color: #b96d4c;
+    font-style: italic;
+}
+
+.reports-header p {
+    color: #7d8589;
+    font-size: 14px;
+}
+
+.reports-header-icon {
+    width: 68px;
+    height: 68px;
+    border: 1px solid #ded8ce;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: #b96d4c;
+}
+
+.reports-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: end;
+    gap: 20px;
+    padding: 22px;
+    background: #fffdf9;
+    border: 1px solid #e8e2d9;
+    border-radius: 12px;
+    margin-bottom: 24px;
+}
+
+.reports-selector {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    width: min(420px, 100%);
+}
+
+.reports-selector label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    color: #858b8b;
+}
+
+.reports-selector select {
+    padding: 12px;
+    border: 1px solid #ded8ce;
+    border-radius: 6px;
+    background: #fff;
+    color: #18232d;
+    outline: none;
+    min-width: 0;
+}
+
+.generate-report-btn,
+.download-report-btn {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 9px;
+    border: none;
+    border-radius: 6px;
+    padding: 12px 18px;
+    background: #182d39;
+    color: #fff;
+    font-size: 12px;
+    cursor: pointer;
+    transition: .2s;
+}
+
+.generate-report-btn:hover,
+.download-report-btn:hover {
+    background: #b96d4c;
+}
+
+.generate-report-btn:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+.reports-layout {
+    display: grid;
+    grid-template-columns: minmax(240px, 310px) minmax(0, 1fr);
+    gap: 22px;
+    align-items: start;
+}
+
+.reports-history,
+.report-preview {
+    background: #fffdf9;
+    border: 1px solid #e8e2d9;
+    border-radius: 10px;
+    min-width: 0;
+}
+
+.reports-history {
+    padding: 20px;
+}
+
+.reports-section-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+}
+
+.reports-section-heading h2,
+.report-preview-toolbar h2 {
+    font-family: Georgia, serif;
+    font-size: 21px;
+    font-weight: 400;
+    margin: 7px 0 0;
+    overflow-wrap: anywhere;
+}
+
+.report-count {
+    background: #f0ebe3;
+    color: #18232d !important;
+    padding: 6px 10px;
+    border-radius: 20px;
+    letter-spacing: 0 !important;
+}
+
+.report-history-item {
+    display: flex;
+    width: 100%;
+    gap: 12px;
+    align-items: flex-start;
+    text-align: left;
+    padding: 14px 10px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid #eee9e1;
+    cursor: pointer;
+    color: #59636a;
+}
+
+.report-history-item:hover,
+.report-history-item.selected {
+    background: #f4f0e8;
+    color: #18232d;
+    border-radius: 6px;
+}
+
+.history-item-content {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    min-width: 0;
+}
+
+.history-item-content strong {
+    font-size: 12px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.history-item-content small {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10px;
+    color: #929796;
+}
+
+.report-preview {
+    min-height: 470px;
+    padding: 25px;
+}
+
+.report-preview-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 15px;
+    padding-bottom: 22px;
+    border-bottom: 1px solid #e8e2d9;
+}
+
+.report-markdown {
+    padding: 20px 5px;
+    color: #3f4a50;
+    font-size: 14px;
+    line-height: 1.8;
+    overflow-wrap: anywhere;
+}
+
+.report-markdown h1,
+.report-markdown h2,
+.report-markdown h3 {
+    font-family: Georgia, serif;
+    color: #18232d;
+    font-weight: 400;
+    line-height: 1.35;
+}
+
+.report-markdown h1 {
+    font-size: 28px;
+}
+
+.report-markdown h2 {
+    font-size: 22px;
+    margin-top: 30px;
+}
+
+.report-markdown pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 15px;
+    background: #f2eee7;
+    border-radius: 7px;
+    font-size: 11px;
+    overflow-x: auto;
+}
+
+.report-markdown code {
+    font-family: Consolas, monospace;
+}
+
+.report-markdown hr {
+    border: none;
+    border-top: 1px solid #e8e2d9;
+    margin: 25px 0;
+}
+
+.reports-empty,
+.history-empty {
+    padding: 35px 15px;
+    text-align: center;
+    color: #929796;
+}
+
+.reports-empty svg {
+    color: #b96d4c;
+}
+
+.reports-empty h3 {
+    color: #18232d;
+    font-family: Georgia, serif;
+    font-weight: 400;
+}
+
+.preview-empty {
+    padding-top: 110px;
+}
+
+.report-alert {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 13px 16px;
+    border-radius: 7px;
+    margin-bottom: 18px;
+    font-size: 13px;
+}
+
+.report-alert.error {
+    background: #f8e9e5;
+    color: #9a4031;
+}
+
+.report-alert.success {
+    background: #eaf1e9;
+    color: #426449;
+}
+
+.spin {
+    animation: report-spin 1s linear infinite;
+}
+
+@keyframes report-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (max-width: 760px) {
+    .reports-page {
+        padding: 30px 5%;
+    }
+
+    .reports-toolbar {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .reports-selector {
+        width: 100%;
+    }
+
+    .reports-layout {
+        grid-template-columns: 1fr;
+    }
+
+    .reports-header-icon {
+        display: none;
+    }
+
+    .report-preview-toolbar {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .report-preview {
+        padding: 17px;
+    }
+}

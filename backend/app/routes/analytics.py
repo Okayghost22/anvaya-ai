@@ -1,9 +1,11 @@
-from fastapi import Depends
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from app.models.analysis import AnalysisResult
-from datetime import datetime, timezone
 
 from app.database import get_db
+from app.models import AnalysisResult, Dataset, User
+from app.routes.auth import get_current_user
+from app.services.authorization import get_owned_dataset_or_404
 
 from app.services.dataset_analytics import (
     load_dataset,
@@ -11,7 +13,6 @@ from app.services.dataset_analytics import (
     segment_dataset,
     detect_dataset_anomalies
 )
-from fastapi import APIRouter, HTTPException, Query
 
 from app.services.prediction_service import (
     forecast_sales,
@@ -20,14 +21,19 @@ from app.services.prediction_service import (
 )
 
 
+router = APIRouter(
+    prefix="/api/analytics",
+    tags=["Analytics"]
+)
+
+
 def get_or_create_analysis(
-    db,
-    dataset_id,
-    analysis_type,
+    db: Session,
+    dataset_id: int,
+    analysis_type: str,
     compute_function,
-    refresh=False
+    refresh: bool = False
 ):
-    # Reuse the latest saved result unless refresh is requested
     existing = (
         db.query(AnalysisResult)
         .filter(
@@ -46,10 +52,8 @@ def get_or_create_analysis(
             "cached": True
         }
 
-    # Generate fresh analysis
     result = compute_function()
 
-    # Save the result in PostgreSQL
     record = AnalysisResult(
         dataset_id=dataset_id,
         analysis_type=analysis_type,
@@ -68,11 +72,9 @@ def get_or_create_analysis(
     }
 
 
-router = APIRouter(
-    prefix="/api/analytics",
-    tags=["Analytics"]
-)
-
+# --------------------------------------------------
+# PUBLIC STATIC DEMO ANALYTICS
+# --------------------------------------------------
 
 @router.get("/forecast")
 def get_forecast(
@@ -80,16 +82,22 @@ def get_forecast(
 ):
     try:
         return forecast_sales(days)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not generate sales forecast."
+        )
 
 
 @router.get("/segments")
 def get_segments():
     try:
         return segment_customers()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not generate customer segments."
+        )
 
 
 @router.get("/anomalies")
@@ -98,38 +106,54 @@ def get_anomalies(
 ):
     try:
         return detect_anomalies(limit)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not detect anomalies."
+        )
 
 
+# --------------------------------------------------
+# AUTHENTICATED DATASET ANALYTICS
+# --------------------------------------------------
 
 @router.get("/datasets/{dataset_id}/forecast")
 def dataset_forecast(
     dataset_id: int,
     days: int = Query(default=7, ge=1, le=30),
     refresh: bool = False,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
+    get_owned_dataset_or_404(db, dataset_id, current_user)
+
     try:
         return get_or_create_analysis(
             db,
             dataset_id,
             f"forecast_{days}_days",
             lambda: forecast_dataset(
-                load_dataset(db, dataset_id), days
+                load_dataset(db, dataset_id),
+                days
             ),
             refresh
         )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
 
 
 @router.get("/datasets/{dataset_id}/segments")
 def dataset_segments(
     dataset_id: int,
     refresh: bool = False,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
+    get_owned_dataset_or_404(db, dataset_id, current_user)
+
     try:
         return get_or_create_analysis(
             db,
@@ -140,8 +164,11 @@ def dataset_segments(
             ),
             refresh
         )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
 
 
 @router.get("/datasets/{dataset_id}/anomalies")
@@ -149,42 +176,42 @@ def dataset_anomalies(
     dataset_id: int,
     limit: int = Query(default=50, ge=1, le=500),
     refresh: bool = False,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
+    get_owned_dataset_or_404(db, dataset_id, current_user)
+
     try:
         return get_or_create_analysis(
             db,
             dataset_id,
             f"anomaly_detection_{limit}",
             lambda: detect_dataset_anomalies(
-                load_dataset(db, dataset_id), limit
+                load_dataset(db, dataset_id),
+                limit
             ),
             refresh
         )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
 
 
 @router.get("/datasets/{dataset_id}/history")
 def dataset_analysis_history(
     dataset_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
-    from app.models import Dataset
-
-    dataset = db.query(Dataset).filter(
-        Dataset.id == dataset_id
-    ).first()
-
-    if not dataset:
-        raise HTTPException(
-            status_code=404,
-            detail="Dataset not found."
-        )
+    get_owned_dataset_or_404(db, dataset_id, current_user)
 
     records = (
         db.query(AnalysisResult)
-        .filter(AnalysisResult.dataset_id == dataset_id)
+        .filter(
+            AnalysisResult.dataset_id == dataset_id
+        )
         .order_by(AnalysisResult.created_at.desc())
         .limit(50)
         .all()

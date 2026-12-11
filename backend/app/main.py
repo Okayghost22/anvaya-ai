@@ -1,11 +1,17 @@
+from app.routes.auth import get_current_user
+from app.models import User
 from app.routes.analytics import router as analytics_router
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from app.routes.reports import router as reports_router 
+from app.routes.reports import router as reports_router
 from sqlalchemy.orm import Session
+from app.routes.auth import router as auth_router
 from sqlalchemy.exc import SQLAlchemyError
 from io import BytesIO
 import pandas as pd
 from pathlib import Path
+from app.routes.ai import router as ai_router
 
 from app.database import get_db
 from app.models import Dataset, AnalysisResult, Report
@@ -15,6 +21,9 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="ANVAYA API", version="1.2.0")
 app.include_router(analytics_router)
+app.include_router(auth_router)
+app.include_router(ai_router)
+app.include_router(reports_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -53,8 +62,9 @@ async def get_file_contents(file):
 
 
 
-def save_dataset(db, filename, rows, columns, contents):
+def save_dataset(db, filename, rows, columns, contents, user_id):
     dataset = Dataset(
+        user_id=user_id,
         filename=filename,
         row_count=rows,
         column_count=columns,
@@ -111,6 +121,7 @@ async def upload_dataset(
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
+    current_user: User = Depends(get_current_user)
     validate_file(file)
     contents = await get_file_contents(file)
     df = read_csv(contents)
@@ -143,12 +154,13 @@ async def upload_dataset(
     )
 
     dataset = save_dataset(
-    db,
-    file.filename,
-    len(df),
-    len(df.columns),
-    contents
-)
+        db,
+        file.filename,
+        len(df),
+        len(df.columns),
+        contents,
+        user_id=current_user.id
+    )
 
     return {
         "dataset_id": dataset.id,
@@ -211,6 +223,7 @@ async def clean_dataset(file: UploadFile = File(...)):
 def list_datasets(db: Session = Depends(get_db)):
     datasets = (
         db.query(Dataset)
+        .filter(Dataset.user_id == current_user.id)
         .order_by(Dataset.created_at.desc())
         .all()
     )
@@ -234,7 +247,8 @@ def delete_dataset(
     db: Session = Depends(get_db)
 ):
     dataset = db.query(Dataset).filter(
-        Dataset.id == dataset_id
+        Dataset.id == dataset_id,
+        Dataset.user_id == current_user.id
     ).first()
 
     if not dataset:
