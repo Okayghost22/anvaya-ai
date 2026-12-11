@@ -1,17 +1,24 @@
+
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
+venv/
 .env
-.pytest_cache/
+.env.*
 
 # Node
 node_modules/
 dist/
 
-# ML artifacts
-*.pkl
-*.joblib
-
 # IDE
 .vscode/
+.idea/
+
+# Logs and system files
+*.log
+.DS_Store
+
+# Generated data
+*.csv
+*.xlsx
