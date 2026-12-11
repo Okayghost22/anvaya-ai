@@ -113,7 +113,12 @@ jobs:
 
       - name: Install Playwright Chromium browser
         working-directory: backend
-        run: python -m playwright install chromium
+        run: |
+          if ! out=$(python -m playwright install chromium 2>&1); then
+            echo "$out"
+            echo "::error::playwright install failed: $(echo "$out" | tail -n 5 | tr '\n' ' ')"
+            exit 1
+          fi
 
       - name: Install Playwright Chromium OS dependencies
         working-directory: backend
