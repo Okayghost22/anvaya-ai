@@ -50,5 +50,6 @@ def decode_access_token(token: str):
     return jwt.decode(
         token,
         JWT_SECRET_KEY,
-        algorithms=[JWT_ALGORITHM]
+        algorithms=[JWT_ALGORITHM],
+        options={"require": ["sub", "exp"]},
     )

@@ -72,9 +72,27 @@ function WorkspacePage() {
         loadSavedDatasets();
     }, [loadSavedDatasets]);
 
+    const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
     const handleUpload = async (event) => {
         const file = event.target.files[0];
         if (!file || loading) return;
+
+        if (!file.name.toLowerCase().endsWith(".csv")) {
+            setError("Upload a CSV file.");
+            event.target.value = "";
+            return;
+        }
+        if (file.size === 0) {
+            setError("Dataset is empty.");
+            event.target.value = "";
+            return;
+        }
+        if (file.size > MAX_FILE_BYTES) {
+            setError("Maximum file size is 10 MB.");
+            event.target.value = "";
+            return;
+        }
 
         setSelectedFile(file);
         setCleanReport(null);

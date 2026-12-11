@@ -1,7 +1,7 @@
 import axios from "axios";
 
 export const API_BASE_URL =
-    import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+    import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
 
 const TOKEN_STORAGE_KEY = "anvaya_access_token";
 const SELECTED_DATASET_KEY = "anvaya_selected_dataset_id";
@@ -89,6 +89,9 @@ export function extractErrorMessage(
 
     if (status === 401) {
         return "Your session has expired. Please sign in again.";
+    }
+    if (status === 403) {
+        return "You do not have permission to perform this action.";
     }
     if (status === 404) {
         return "The requested resource could not be found.";

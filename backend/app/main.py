@@ -1,21 +1,30 @@
-from app.routes.auth import get_current_user
-from app.models import User
-from app.routes.analytics import router as analytics_router
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
-from fastapi.middleware.cors import CORSMiddleware
-from app.routes.reports import router as reports_router
-from sqlalchemy.orm import Session
-from app.routes.auth import router as auth_router
-from sqlalchemy.exc import SQLAlchemyError
+import os
+import re
+import time
+import uuid
 from io import BytesIO
-import pandas as pd
 from pathlib import Path
-from app.routes.ai import router as ai_router
+
+import pandas as pd
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Dataset, AnalysisResult, Report
+from app.logging_config import logger
+from app.models import AnalysisResult, Dataset, Report, User
+from app.routes.ai import router as ai_router
+from app.routes.analytics import router as analytics_router
+from app.routes.auth import get_current_user, router as auth_router
+from app.routes.reports import router as reports_router
 
-UPLOAD_DIR = Path(__file__).resolve().parents[1] / "uploads" / "datasets"
+UPLOAD_DIR = Path(
+    os.getenv("ANVAYA_UPLOAD_DIR")
+    or (Path(__file__).resolve().parents[1] / "uploads" / "datasets")
+)
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="ANVAYA API", version="1.2.0")
@@ -24,38 +33,137 @@ app.include_router(auth_router)
 app.include_router(ai_router)
 app.include_router(reports_router)
 
+_default_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+_raw_extra = (
+    os.getenv("ANVAYA_CORS_ORIGINS")
+    or os.getenv("CORS_ORIGINS")
+    or ""
+)
+_extra_origins = [
+    origin.strip()
+    for origin in _raw_extra.split(",")
+    if origin.strip() and origin.strip() != "*"
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=list(dict.fromkeys(_default_origins + _extra_origins)),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
     expose_headers=["Content-Disposition"],
 )
 
 
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    request_id = uuid.uuid4().hex[:8]
+    start = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = round((time.perf_counter() - start) * 1000, 1)
+
+    response.headers.setdefault("X-Request-ID", request_id)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault(
+        "Referrer-Policy", "strict-origin-when-cross-origin"
+    )
+    response.headers.setdefault(
+        "Permissions-Policy", "geolocation=(), microphone=(), camera=()"
+    )
+
+    log_msg = (
+        f"request_id={request_id} method={request.method} "
+        f"path={request.url.path} status={response.status_code} "
+        f"duration_ms={duration_ms}"
+    )
+    if response.status_code >= 500:
+        logger.error(log_msg)
+    elif response.status_code >= 400:
+        logger.warning(log_msg)
+    else:
+        logger.info(log_msg)
+
+    return response
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    logger.error(
+        "Unhandled server error path=%s error_type=%s",
+        request.url.path,
+        type(exc).__name__,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An unexpected internal error occurred."},
+    )
+
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+def sanitize_filename(filename: str) -> str:
+    if not filename:
+        raise HTTPException(status_code=400, detail="Upload a CSV file.")
+
+    # Normalize Windows/POSIX separators before taking basename
+    cleaned = Path(filename.replace("\\", "/")).name
+    cleaned = re.sub(r"[\x00-\x1f\x7f]", "", cleaned).strip()
+
+    if not cleaned or cleaned.startswith(".") and cleaned.lower() == ".csv":
+        raise HTTPException(status_code=400, detail="Invalid CSV filename.")
+
+    if not cleaned.lower().endswith(".csv") or len(cleaned) <= 4:
+        raise HTTPException(status_code=400, detail="Upload a CSV file.")
+
+    return cleaned[:200]
+
+
+def resolve_safe_upload_path(dataset_id: int) -> Path:
+    upload_root = UPLOAD_DIR.resolve()
+    target = (upload_root / f"dataset_{int(dataset_id)}.csv").resolve()
+    if not target.is_relative_to(upload_root):
+        raise HTTPException(status_code=400, detail="Invalid dataset storage path.")
+    return target
+
+
 def read_csv(contents):
+    if b"\x00" in contents:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid CSV file: binary null bytes are not allowed.",
+        )
+
     try:
         df = pd.read_csv(BytesIO(contents))
         if df.empty or len(df.columns) == 0:
             raise ValueError("Dataset is empty.")
         return df
-    except Exception as error:
-        raise HTTPException(status_code=400, detail=str(error))
+    except ValueError as error:
+        if "empty" in str(error).lower():
+            raise HTTPException(status_code=400, detail="Dataset is empty.")
+        raise HTTPException(status_code=400, detail="Invalid CSV dataset.")
+    except (UnicodeDecodeError, pd.errors.EmptyDataError, pd.errors.ParserError):
+        raise HTTPException(
+            status_code=400,
+            detail="Malformed or unsupported CSV encoding. Upload a valid UTF-8 CSV file.",
+        )
+    except Exception:
+        raise HTTPException(status_code=400, detail="Could not parse CSV file.")
 
 
 def validate_file(file):
-    if not file.filename or not file.filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Upload a CSV file.")
+    return sanitize_filename(getattr(file, "filename", ""))
 
 
 async def get_file_contents(file):
-    contents = await file.read(10 * 1024 * 1024 + 1)
+    contents = await file.read(MAX_UPLOAD_BYTES + 1)
 
-    if len(contents) > 10 * 1024 * 1024:
+    if len(contents) > MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=400,
             detail="Maximum file size is 10 MB."
@@ -64,25 +172,26 @@ async def get_file_contents(file):
     return contents
 
 
-
 def save_dataset(db, filename, rows, columns, contents, user_id):
+    safe_name = sanitize_filename(filename)
     dataset = Dataset(
         user_id=user_id,
-        filename=filename,
+        filename=safe_name,
         row_count=rows,
         column_count=columns,
         status="uploaded"
     )
 
+    file_path = None
     try:
         db.add(dataset)
         db.commit()
         db.refresh(dataset)
 
-        file_path = UPLOAD_DIR / f"dataset_{dataset.id}.csv"
+        file_path = resolve_safe_upload_path(dataset.id)
         file_path.write_bytes(contents)
 
-        dataset.file_path = str(file_path.resolve())
+        dataset.file_path = str(file_path)
         dataset.status = "ready"
 
         db.commit()
@@ -93,7 +202,7 @@ def save_dataset(db, filename, rows, columns, contents, user_id):
     except Exception:
         db.rollback()
 
-        if "file_path" in locals() and file_path.exists():
+        if file_path is not None and file_path.exists():
             file_path.unlink()
 
         if dataset.id is not None:
@@ -119,13 +228,37 @@ def health():
     return {"status": "healthy", "application": "ANVAYA"}
 
 
+@app.get("/api/health/ready")
+def readiness(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as error:
+        logger.error(
+            "Readiness check failed: database unavailable error_type=%s",
+            type(error).__name__,
+        )
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "not_ready",
+                "application": "ANVAYA",
+                "database": "unavailable",
+            },
+        )
+    return {
+        "status": "ready",
+        "application": "ANVAYA",
+        "database": "connected",
+    }
+
+
 @app.post("/api/upload")
 async def upload_dataset(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    validate_file(file)
+    safe_filename = validate_file(file)
     contents = await get_file_contents(file)
     df = read_csv(contents)
 
@@ -152,22 +285,28 @@ async def upload_dataset(
             for _, row in grouped.iterrows()
         ]
 
-    preview_df = df.head(10).astype(object).where(
-        pd.notna(df.head(10)), None
-    )
+    head_df = df.head(10)
+    preview_df = head_df.astype(object).where(pd.notna(head_df), None)
 
     dataset = save_dataset(
         db,
-        file.filename,
+        safe_filename,
         len(df),
         len(df.columns),
         contents,
         user_id=current_user.id
     )
+    logger.info(
+        "Dataset uploaded dataset_id=%s user_id=%s rows=%s cols=%s",
+        dataset.id,
+        current_user.id,
+        len(df),
+        len(df.columns),
+    )
 
     return {
         "dataset_id": dataset.id,
-        "filename": file.filename,
+        "filename": safe_filename,
         "rows": int(len(df)),
         "columns_count": int(len(df.columns)),
         "column_names": list(df.columns),
@@ -181,8 +320,11 @@ async def upload_dataset(
 
 
 @app.post("/api/clean")
-async def clean_dataset(file: UploadFile = File(...)):
-    validate_file(file)
+async def clean_dataset(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user)
+):
+    safe_filename = validate_file(file)
     contents = await get_file_contents(file)
     df = read_csv(contents)
 
@@ -206,12 +348,11 @@ async def clean_dataset(file: UploadFile = File(...)):
 
     remaining_missing = int(df.isna().sum().sum())
 
-    preview = df.head(10).astype(object).where(
-        pd.notna(df.head(10)), None
-    )
+    head_df = df.head(10)
+    preview = head_df.astype(object).where(pd.notna(head_df), None)
 
     return {
-        "filename": file.filename,
+        "filename": safe_filename,
         "original_rows": int(original_rows),
         "cleaned_rows": int(len(df)),
         "duplicates_removed": int(original_duplicates),
@@ -264,6 +405,8 @@ def delete_dataset(
             detail="Dataset not found."
         )
 
+    stored_path = dataset.file_path
+
     try:
         db.query(Report).filter(
             Report.dataset_id == dataset_id
@@ -276,13 +419,31 @@ def delete_dataset(
         db.delete(dataset)
         db.commit()
 
+        if stored_path:
+            candidate = Path(stored_path).resolve()
+            upload_root = UPLOAD_DIR.resolve()
+            if candidate.is_relative_to(upload_root) and candidate.exists():
+                candidate.unlink()
+
+        logger.info(
+            "Dataset deleted dataset_id=%s user_id=%s",
+            dataset_id,
+            current_user.id,
+        )
+
         return {
             "message": "Dataset deleted successfully.",
             "dataset_id": dataset_id
         }
 
-    except SQLAlchemyError:
+    except SQLAlchemyError as error:
         db.rollback()
+        logger.error(
+            "Dataset deletion failed dataset_id=%s user_id=%s error_type=%s",
+            dataset_id,
+            current_user.id,
+            type(error).__name__,
+        )
         raise HTTPException(
             status_code=500,
             detail="Could not delete dataset."

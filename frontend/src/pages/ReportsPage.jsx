@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import ReactMarkdown from "react-markdown";
 import {
     FileText,
     Download,
@@ -9,6 +8,7 @@ import {
     AlertCircle,
     CheckCircle2,
 } from "lucide-react";
+import SafeMarkdown from "../components/SafeMarkdown";
 import api, {
     extractErrorMessage,
     getSelectedDatasetId,
@@ -339,9 +339,9 @@ function ReportsPage() {
                                 </div>
 
                                 <div className="report-markdown">
-                                    <ReactMarkdown>
+                                    <SafeMarkdown>
                                         {selectedReport.content}
-                                    </ReactMarkdown>
+                                    </SafeMarkdown>
                                 </div>
                             </>
                         ) : (

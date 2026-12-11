@@ -7,6 +7,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.logging_config import logger
 from app.models import Dataset, AnalysisResult, Report, User
 from app.routes.auth import get_current_user
 from app.services.authorization import get_owned_dataset_or_404
@@ -151,9 +152,20 @@ def generate_report(
         db.add(report)
         db.commit()
         db.refresh(report)
+        logger.info(
+            "Report generated report_id=%s dataset_id=%s user_id=%s",
+            report.id,
+            dataset_id,
+            current_user.id,
+        )
 
-    except Exception:
+    except Exception as error:
         db.rollback()
+        logger.error(
+            "Report creation failed dataset_id=%s error_type=%s",
+            dataset_id,
+            type(error).__name__,
+        )
         raise HTTPException(
             status_code=500,
             detail="Could not save the business report."
@@ -275,6 +287,12 @@ def download_report(
     )
 
     filename = f"anvaya_report_{report.id}.md"
+    logger.info(
+        "Report downloaded report_id=%s dataset_id=%s user_id=%s",
+        report.id,
+        report.dataset_id,
+        current_user.id,
+    )
 
     return StreamingResponse(
         BytesIO(report.content.encode("utf-8")),

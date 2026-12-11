@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Sparkles, Brain, RefreshCw } from "lucide-react";
-import ReactMarkdown from "react-markdown";
+import SafeMarkdown from "../components/SafeMarkdown";
 import api, {
     extractErrorMessage,
     getSelectedDatasetId,
@@ -282,7 +282,7 @@ export default function AIInsightsPage() {
                         </div>
 
                         <div className="ai-output-content">
-                            <ReactMarkdown>{insights}</ReactMarkdown>
+                            <SafeMarkdown>{insights}</SafeMarkdown>
                         </div>
                     </div>
                 )}

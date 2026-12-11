@@ -6,6 +6,8 @@ __pycache__/
 venv/
 .env
 .env.*
+!.env.example
+!backend/.env.example
 
 # Node
 node_modules/
@@ -22,3 +24,11 @@ dist/
 # Generated data
 *.csv
 *.xlsx
+
+# QA & test artifacts
+test-results/
+backend/anvaya_test.db
+backend/uploads/
+.pytest_cache/
+backend/.pytest_cache/
+backend/models/backups/

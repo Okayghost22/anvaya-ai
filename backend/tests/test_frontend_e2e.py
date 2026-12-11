@@ -11,6 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
+SCREENSHOT_DIR = Path(__file__).resolve().parents[2] / "test-results" / "screenshots"
 FRONTEND_URL = "http://127.0.0.1:5173"
 
 
@@ -178,25 +179,27 @@ def frontend_server():
             process.kill()
 
 
-@pytest.fixture(scope="session")
-def browser():
-    with sync_playwright() as playwright:
-        instance = playwright.chromium.launch(headless=True)
-        yield instance
-        instance.close()
-
-
 @pytest.fixture
-def page(browser, frontend_server):
-    browser_page = browser.new_page(viewport={"width": 1440, "height": 1000})
+def page(playwright_browser, frontend_server, request):
+    browser_page = playwright_browser.new_page(viewport={"width": 1440, "height": 1000})
     browser_page.set_default_timeout(15000)
 
     yield browser_page
 
+    rep_call = getattr(request.node, "rep_call", None)
+    if rep_call and rep_call.failed:
+        SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+        browser_page.screenshot(
+            path=str(SCREENSHOT_DIR / f"{request.node.name}.png"),
+            full_page=True,
+        )
+
     browser_page.close()
 
 
-def mock_backend(page):
+def mock_backend(page, overrides=None):
+    overrides = overrides or {}
+
     def handle_request(route):
         request = route.request
         url = request.url
@@ -208,10 +211,23 @@ def mock_backend(page):
         method = request.method
         auth_header = request.headers.get("authorization", "")
 
+        override_key = f"{method} {path}"
+        if override_key in overrides:
+            spec = overrides[override_key]
+            route.fulfill(
+                status=spec.get("status", 200),
+                content_type="application/json",
+                body=json.dumps(spec.get("body", {})),
+            )
+            return
+
         body = None
         status = 200
 
-        if path == "/api/auth/login" and method == "POST":
+        if path == "/api/health" and method == "GET":
+            body = {"status": "healthy", "application": "ANVAYA"}
+
+        elif path == "/api/auth/login" and method == "POST":
             body = {
                 "message": "Login successful.",
                 "access_token": TEST_TOKEN,
@@ -523,14 +539,161 @@ def test_navigation_between_all_pages(page):
 def test_mobile_responsive_pages(page):
     mock_backend(page)
     authenticate_session(page)
-    page.set_viewport_size({"width": 390, "height": 844})
 
-    for path, heading in [
-        ("/workspace", "Data workspace."),
-        ("/analytics", "Business Analytics"),
-        ("/ai-insights", "AI Business Insights"),
-        ("/reports", "Business Reports."),
+    for viewport in [
+        {"width": 768, "height": 1024},
+        {"width": 390, "height": 844},
     ]:
-        page.goto(FRONTEND_URL + path)
-        expect(page.get_by_role("heading", name=heading)).to_be_visible()
-        expect(page.locator("body")).to_be_visible()
+        page.set_viewport_size(viewport)
+        for path, heading in [
+            ("/workspace", "Data workspace."),
+            ("/analytics", "Business Analytics"),
+            ("/ai-insights", "AI Business Insights"),
+            ("/reports", "Business Reports."),
+        ]:
+            page.goto(FRONTEND_URL + path)
+            expect(page.get_by_role("heading", name=heading)).to_be_visible()
+            expect(page.locator("body")).to_be_visible()
+
+
+def test_session_reload_and_expired_token_redirect_mocked(page):
+    """[Mocked API] Verify valid token survives refresh and 401 clears session."""
+    mock_backend(page)
+    authenticate_session(page)
+    page.goto(FRONTEND_URL + "/workspace")
+    expect(page.get_by_role("heading", name="Data workspace.")).to_be_visible()
+
+    page.reload()
+    expect(page.get_by_role("heading", name="Data workspace.")).to_be_visible()
+    expect(page.get_by_text("Aarav Analyst")).to_be_visible()
+
+    # Simulate an expired/rejected token on /api/auth/me and reload
+    page.unroute("**/*")
+    mock_backend(
+        page,
+        overrides={
+            "GET /api/auth/me": {
+                "status": 401,
+                "body": {"detail": "Invalid or expired authentication token."},
+            }
+        },
+    )
+    page.reload()
+    page.wait_for_url("**/login")
+    expect(page.get_by_role("heading", name="Sign in.")).to_be_visible()
+
+
+def test_auth_validation_and_login_error_mocked(page):
+    """[Mocked API] Verify login error message and signup password validation."""
+    mock_backend(
+        page,
+        overrides={
+            "POST /api/auth/login": {
+                "status": 401,
+                "body": {"detail": "Incorrect email or password."},
+            }
+        },
+    )
+    page.goto(FRONTEND_URL + "/login")
+    page.get_by_label("Email").fill("aarav@example.com")
+    page.get_by_label("Password").fill("wrongpass")
+    page.get_by_role("button", name="Sign in").click()
+    expect(page.get_by_role("alert")).to_contain_text(
+        "Incorrect email or password."
+    )
+
+    page.get_by_role("link", name="Create an account").click()
+    page.get_by_label("Full name").fill("Aarav Analyst")
+    page.get_by_label("Email").fill("aarav@example.com")
+    page.get_by_label("Password").fill("short")
+    page.get_by_role("button", name="Create account").click()
+    expect(page.get_by_role("alert")).to_contain_text(
+        "Password must be at least 8 characters."
+    )
+
+
+def test_workspace_saved_datasets_select_and_delete_mocked(page):
+    """[Mocked API] Verify saved dataset selection and deletion in Workspace."""
+    mock_backend(page)
+    authenticate_session(page)
+    page.goto(FRONTEND_URL + "/workspace")
+
+    expect(page.get_by_role("heading", name="Saved datasets")).to_be_visible()
+    expect(page.get_by_text("sales.csv").first).to_be_visible()
+
+    page.get_by_role("button", name="Use dataset").click()
+    expect(page.get_by_role("button", name="Active dataset")).to_be_visible()
+
+    page.get_by_role("button", name="Delete sales.csv").click()
+    expect(page.get_by_text('Deleted "sales.csv".')).to_be_visible()
+
+
+def test_empty_states_and_ai_rate_limit_error_mocked(page):
+    """[Mocked API] Verify empty dataset states and AI 429 error display."""
+    mock_backend(
+        page,
+        overrides={
+            "GET /api/datasets": {"status": 200, "body": []},
+        },
+    )
+    authenticate_session(page)
+    page.goto(FRONTEND_URL + "/analytics")
+    expect(page.get_by_role("heading", name="No datasets available")).to_be_visible()
+
+    page.goto(FRONTEND_URL + "/reports")
+    expect(page.get_by_role("heading", name="No datasets available")).to_be_visible()
+
+    page.unroute("**/*")
+    mock_backend(
+        page,
+        overrides={
+            "POST /api/ai/datasets/1/insights": {
+                "status": 429,
+                "body": {
+                    "detail": "Groq API rate limit reached. Please try again later."
+                },
+            }
+        },
+    )
+    page.goto(FRONTEND_URL + "/ai-insights")
+    page.get_by_role("button", name="Generate AI Insights").click()
+    expect(page.get_by_role("alert")).to_contain_text("rate limit")
+
+
+def test_safe_markdown_blocks_xss_and_javascript_links_mocked(page):
+    """[Mocked API] Verify raw HTML/script and javascript: links in Markdown are neutralized."""
+    xss_markdown = (
+        "# Executive Summary\n\n"
+        "<script>window.__xssExecuted = true;</script>\n"
+        '<img src="x" onerror="window.__xssExecuted = true" />\n\n'
+        "[Unsafe Link](javascript:alert(1)) and [Safe Link](https://example.com)"
+    )
+    mock_backend(
+        page,
+        overrides={
+            "POST /api/ai/datasets/1/insights": {
+                "status": 200,
+                "body": {
+                    "dataset_id": 1,
+                    "analysis_type": "ai_insights",
+                    "insights": xss_markdown,
+                    "status": "success",
+                },
+            }
+        },
+    )
+    authenticate_session(page)
+    page.goto(FRONTEND_URL + "/ai-insights")
+    page.get_by_role("button", name="Generate AI Insights").click()
+
+    expect(
+        page.get_by_role("heading", name="Executive Summary")
+    ).to_be_visible()
+
+    assert page.evaluate("Boolean(window.__xssExecuted)") is False
+    assert page.locator(".ai-output-content script").count() == 0
+    assert page.locator(".ai-output-content img").count() == 0
+    assert page.locator('.ai-output-content a[href^="javascript:"]').count() == 0
+    safe_link = page.locator('.ai-output-content a[href="https://example.com"]')
+    expect(safe_link).to_be_visible()
+    expect(safe_link).to_have_attribute("rel", "noopener noreferrer")

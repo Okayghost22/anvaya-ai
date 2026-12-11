@@ -22,13 +22,18 @@ def load_model(name):
     return joblib.load(path)
 
 
-def load_data(name):
+@lru_cache(maxsize=4)
+def _load_cached_csv(name: str):
     path = DATA_DIR / name
 
     if not path.exists():
         raise FileNotFoundError(f"Dataset not found: {path}")
 
     return pd.read_csv(path)
+
+
+def load_data(name):
+    return _load_cached_csv(name).copy()
 
 
 # 1. SALES FORECASTING
@@ -123,12 +128,8 @@ def segment_customers():
     }
 
 
-# 3. ANOMALY DETECTION
-def detect_anomalies(limit=50):
-
-    if not 1 <= limit <= 500:
-        raise ValueError("Limit must be between 1 and 500")
-
+@lru_cache(maxsize=1)
+def _compute_static_anomalies():
     model = load_model("anomaly_detection.pkl")
 
     df = load_data("clean_transactions.csv")
@@ -164,7 +165,20 @@ def detect_anomalies(limit=50):
         "total_transactions": int(len(df)),
         "anomalies_detected": int(len(anomalies)),
         "normal_transactions": int(len(df) - len(anomalies)),
-        "anomalies": anomalies[output_columns]
-        .head(limit)
-        .to_dict(orient="records")
+        "all_anomalies": anomalies[output_columns].to_dict(orient="records"),
+    }
+
+
+# 3. ANOMALY DETECTION
+def detect_anomalies(limit=50):
+
+    if not 1 <= limit <= 500:
+        raise ValueError("Limit must be between 1 and 500")
+
+    cached = _compute_static_anomalies()
+    return {
+        "total_transactions": cached["total_transactions"],
+        "anomalies_detected": cached["anomalies_detected"],
+        "normal_transactions": cached["normal_transactions"],
+        "anomalies": cached["all_anomalies"][:limit],
     }

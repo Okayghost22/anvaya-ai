@@ -164,3 +164,26 @@ def test_ai_history_returns_404_for_missing_dataset(client, auth_headers):
     )
 
     assert response.status_code == 404
+
+
+def test_build_business_context_strips_identifiers_and_raw_records():
+    from app.services.ai_service import build_business_context
+
+    raw = {
+        "forecast": {"total_projected_revenue": 50000},
+        "customer_segmentation": {
+            "total_customers": 20,
+            "segments": [{"segment": 0, "customer_count": 12}],
+            "customers": [{"Customer_ID": "C1", "Segment": 0}],
+        },
+        "anomaly_detection": {
+            "anomalies_detected": 3,
+            "anomalies": [{"Transaction_ID": "T1", "Revenue": 99999}],
+        },
+    }
+
+    cleaned = build_business_context(raw)
+    assert cleaned["forecast"]["total_projected_revenue"] == 50000
+    assert cleaned["customer_segmentation"]["total_customers"] == 20
+    assert "customers" not in cleaned["customer_segmentation"]
+    assert "anomalies" not in cleaned["anomaly_detection"]

@@ -1,11 +1,11 @@
 
 import os
+import pytest
 
 # Must be set before importing the application/database modules.
 os.environ["DATABASE_URL"] = "sqlite:///./anvaya_test.db"
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-for-pytest-only-32chars")
 
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -79,3 +79,20 @@ def register_and_login(
 @pytest.fixture()
 def auth_headers(client):
     return register_and_login(client)
+
+
+@pytest.hookimpl(tryfirst=True, hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    rep = outcome.get_result()
+    setattr(item, "rep_" + rep.when, rep)
+
+
+@pytest.fixture(scope="session")
+def playwright_browser():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        instance = playwright.chromium.launch(headless=True)
+        yield instance
+        instance.close()

@@ -319,6 +319,29 @@ td {
 footer {
   border-top: 1px solid #ded8cc;
   padding-top: 22px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.footer-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #a6a99b;
+}
+
+.status-dot.online {
+  background: #557c5c;
+}
+
+.status-dot.offline {
+  background: #a63d32;
 }
 
 @media(max-width: 750px) {

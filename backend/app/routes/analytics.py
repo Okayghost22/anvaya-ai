@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.logging_config import logger
 from app.models import AnalysisResult, Dataset, User
 from app.routes.auth import get_current_user
 from app.services.authorization import get_owned_dataset_or_404
@@ -128,7 +129,7 @@ def dataset_forecast(
     get_owned_dataset_or_404(db, dataset_id, current_user)
 
     try:
-        return get_or_create_analysis(
+        res = get_or_create_analysis(
             db,
             dataset_id,
             f"forecast_{days}_days",
@@ -138,7 +139,19 @@ def dataset_forecast(
             ),
             refresh
         )
+        logger.info(
+            "Analytics forecast dataset_id=%s user_id=%s cached=%s",
+            dataset_id,
+            current_user.id,
+            res.get("cached"),
+        )
+        return res
     except ValueError as error:
+        logger.warning(
+            "Analytics forecast validation error dataset_id=%s reason=%s",
+            dataset_id,
+            str(error),
+        )
         raise HTTPException(
             status_code=400,
             detail=str(error)
@@ -155,7 +168,7 @@ def dataset_segments(
     get_owned_dataset_or_404(db, dataset_id, current_user)
 
     try:
-        return get_or_create_analysis(
+        res = get_or_create_analysis(
             db,
             dataset_id,
             "segmentation",
@@ -164,7 +177,19 @@ def dataset_segments(
             ),
             refresh
         )
+        logger.info(
+            "Analytics segmentation dataset_id=%s user_id=%s cached=%s",
+            dataset_id,
+            current_user.id,
+            res.get("cached"),
+        )
+        return res
     except ValueError as error:
+        logger.warning(
+            "Analytics segmentation validation error dataset_id=%s reason=%s",
+            dataset_id,
+            str(error),
+        )
         raise HTTPException(
             status_code=400,
             detail=str(error)
@@ -182,7 +207,7 @@ def dataset_anomalies(
     get_owned_dataset_or_404(db, dataset_id, current_user)
 
     try:
-        return get_or_create_analysis(
+        res = get_or_create_analysis(
             db,
             dataset_id,
             f"anomaly_detection_{limit}",
@@ -192,7 +217,19 @@ def dataset_anomalies(
             ),
             refresh
         )
+        logger.info(
+            "Analytics anomalies dataset_id=%s user_id=%s cached=%s",
+            dataset_id,
+            current_user.id,
+            res.get("cached"),
+        )
+        return res
     except ValueError as error:
+        logger.warning(
+            "Analytics anomalies validation error dataset_id=%s reason=%s",
+            dataset_id,
+            str(error),
+        )
         raise HTTPException(
             status_code=400,
             detail=str(error)

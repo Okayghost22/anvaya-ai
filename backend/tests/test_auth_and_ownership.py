@@ -83,6 +83,7 @@ def test_unauthenticated_protected_endpoints_return_401(client):
     csv_file = {"file": ("test.csv", b"Region,Revenue\nNorth,100\n", "text/csv")}
 
     assert client.post("/api/upload", files=csv_file).status_code == 401
+    assert client.post("/api/clean", files=csv_file).status_code == 401
     assert client.get("/api/datasets").status_code == 401
     assert client.delete("/api/datasets/1").status_code == 401
     assert client.get("/api/analytics/datasets/1/forecast").status_code == 401
@@ -215,3 +216,74 @@ def test_legacy_null_user_dataset_not_assigned_or_accessible(client):
     assert client.delete(
         f"/api/datasets/{legacy_id}", headers=headers
     ).status_code == 404
+
+
+def test_expired_jwt_and_deleted_user_rejected_with_401(client):
+    from datetime import datetime, timedelta, timezone
+    import jwt
+    from app.services.auth_service import JWT_ALGORITHM, JWT_SECRET_KEY
+
+    expired_token = jwt.encode(
+        {
+            "sub": "1",
+            "exp": datetime.now(timezone.utc) - timedelta(minutes=5),
+            "iat": datetime.now(timezone.utc) - timedelta(minutes=65),
+        },
+        JWT_SECRET_KEY,
+        algorithm=JWT_ALGORITHM,
+    )
+    res_expired = client.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {expired_token}"},
+    )
+    assert res_expired.status_code == 401
+
+    ghost_token = jwt.encode(
+        {
+            "sub": "999999",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
+            "iat": datetime.now(timezone.utc),
+        },
+        JWT_SECRET_KEY,
+        algorithm=JWT_ALGORITHM,
+    )
+    res_ghost = client.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {ghost_token}"},
+    )
+    assert res_ghost.status_code == 401
+
+
+def test_cross_user_segments_anomalies_and_missing_reports(client):
+    alice_headers = register_and_login(
+        client, email="alice2@example.com", name="Alice Two"
+    )
+    bob_headers = register_and_login(
+        client, email="bob2@example.com", name="Bob Two"
+    )
+
+    dataset_id = _upload_for_user(client, alice_headers, "alice2.csv")
+
+    # No analytics yet -> report generation returns 400 for owner
+    no_analytics_report = client.post(
+        f"/api/reports/datasets/{dataset_id}",
+        headers=alice_headers,
+    )
+    assert no_analytics_report.status_code == 400
+
+    # Bob gets 404 on segments & anomalies
+    assert client.get(
+        f"/api/analytics/datasets/{dataset_id}/segments",
+        headers=bob_headers,
+    ).status_code == 404
+    assert client.get(
+        f"/api/analytics/datasets/{dataset_id}/anomalies",
+        headers=bob_headers,
+    ).status_code == 404
+
+    # Nonexistent report returns 404 on get & download
+    assert client.get("/api/reports/999999", headers=alice_headers).status_code == 404
+    assert (
+        client.get("/api/reports/999999/download", headers=alice_headers).status_code
+        == 404
+    )

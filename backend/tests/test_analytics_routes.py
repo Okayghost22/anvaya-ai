@@ -202,3 +202,51 @@ def test_dynamic_analytics_returns_404_for_missing_dataset(client, auth_headers)
     )
 
     assert response.status_code == 404
+
+
+def test_dataset_analytics_handles_missing_columns_and_insufficient_data(
+    client, auth_headers
+):
+    csv_data = "Alpha,Beta\n1,2\n3,4\n"
+    upload = client.post(
+        "/api/upload",
+        headers=auth_headers,
+        files={"file": ("small.csv", csv_data.encode(), "text/csv")},
+    )
+    assert upload.status_code == 200
+    dataset_id = upload.json()["dataset_id"]
+
+    forecast_res = client.get(
+        f"/api/analytics/datasets/{dataset_id}/forecast",
+        headers=auth_headers,
+    )
+    assert forecast_res.status_code == 200
+    assert forecast_res.json()["available"] is False
+
+    seg_res = client.get(
+        f"/api/analytics/datasets/{dataset_id}/segments",
+        headers=auth_headers,
+    )
+    assert seg_res.status_code == 200
+    assert seg_res.json()["available"] is False
+
+    anom_res = client.get(
+        f"/api/analytics/datasets/{dataset_id}/anomalies",
+        headers=auth_headers,
+    )
+    assert anom_res.status_code == 200
+    assert anom_res.json()["available"] is False
+
+
+def test_static_demo_analytics_endpoints_work(client):
+    forecast = client.get("/api/analytics/forecast?days=7")
+    assert forecast.status_code == 200
+    assert len(forecast.json()["forecast"]) == 7
+
+    segments = client.get("/api/analytics/segments")
+    assert segments.status_code == 200
+    assert segments.json()["total_customers"] > 0
+
+    anomalies = client.get("/api/analytics/anomalies?limit=5")
+    assert anomalies.status_code == 200
+    assert len(anomalies.json()["anomalies"]) <= 5

@@ -55,7 +55,7 @@ def test_reject_non_csv(client, auth_headers):
     assert response.status_code == 400
 
 
-def test_clean_dataset(client):
+def test_clean_dataset(client, auth_headers):
     csv_data = (
         "Region,Revenue,Units\n"
         "North,100,2\n"
@@ -65,6 +65,7 @@ def test_clean_dataset(client):
 
     response = client.post(
         "/api/clean",
+        headers=auth_headers,
         files={
             "file": (
                 "dirty.csv",
@@ -127,3 +128,59 @@ def test_delete_dataset(client, auth_headers):
 
     missing = client.delete(f"/api/datasets/{dataset_id}", headers=auth_headers)
     assert missing.status_code == 404
+
+
+def test_reject_empty_csv(client, auth_headers):
+    response = client.post(
+        "/api/upload",
+        headers=auth_headers,
+        files={"file": ("empty.csv", b"ColA,ColB\n", "text/csv")},
+    )
+    assert response.status_code == 400
+    assert "empty" in response.json()["detail"].lower()
+
+
+def test_reject_malformed_csv(client, auth_headers):
+    response = client.post(
+        "/api/upload",
+        headers=auth_headers,
+        files={
+            "file": (
+                "malformed.csv",
+                b"\xff\xfe\x00\x00invalid-binary",
+                "text/csv",
+            )
+        },
+    )
+    assert response.status_code == 400
+
+
+def test_reject_oversized_csv(client, auth_headers):
+    oversized = b"A,B\n" + (b"1,2\n" * (2_650_000))
+    assert len(oversized) > 10 * 1024 * 1024
+
+    response = client.post(
+        "/api/upload",
+        headers=auth_headers,
+        files={"file": ("huge.csv", oversized, "text/csv")},
+    )
+    assert response.status_code == 400
+    assert "10 mb" in response.json()["detail"].lower()
+
+
+def test_clean_dataset_handles_categorical_missing_values(client, auth_headers):
+    csv_data = (
+        "Region,Category,Revenue\n"
+        "North,Electronics,100\n"
+        "North,,200\n"
+        ",Furniture,\n"
+    )
+    response = client.post(
+        "/api/clean",
+        headers=auth_headers,
+        files={"file": ("cat.csv", csv_data.encode(), "text/csv")},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["missing_values_before"] == 3
+    assert body["missing_values_after"] == 0
