@@ -8,9 +8,9 @@ class Dataset(Base):
     __tablename__ = "datasets"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     filename = Column(String(255), nullable=False)
-    file_path = Column(String(500))
+    file_path = Column(String(500), nullable=True)
     row_count = Column(Integer)
     column_count = Column(Integer)
     status = Column(String(50), default="uploaded")

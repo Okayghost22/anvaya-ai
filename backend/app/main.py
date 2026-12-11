@@ -1,10 +1,20 @@
-
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from app.routes.analytics import router as analytics_router
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.orm import Session
+from sqlalchemy.exc import SQLAlchemyError
 from io import BytesIO
 import pandas as pd
+from pathlib import Path
 
-app = FastAPI(title="ANVAYA API", version="1.1.0")
+from app.database import get_db
+from app.models import Dataset, AnalysisResult, Report
+
+UPLOAD_DIR = Path(__file__).resolve().parents[1] / "uploads" / "datasets"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+app = FastAPI(title="ANVAYA API", version="1.2.0")
+app.include_router(analytics_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -13,6 +23,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 def read_csv(contents):
     try:
@@ -23,27 +34,87 @@ def read_csv(contents):
     except Exception as error:
         raise HTTPException(status_code=400, detail=str(error))
 
+
 def validate_file(file):
-    if not file.filename.lower().endswith(".csv"):
+    if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Upload a CSV file.")
+
+
+async def get_file_contents(file):
+    contents = await file.read(10 * 1024 * 1024 + 1)
+
+    if len(contents) > 10 * 1024 * 1024:
+        raise HTTPException(
+            status_code=400,
+            detail="Maximum file size is 10 MB."
+        )
+
+    return contents
+
+
+
+def save_dataset(db, filename, rows, columns, contents):
+    dataset = Dataset(
+        filename=filename,
+        row_count=rows,
+        column_count=columns,
+        status="uploaded"
+    )
+
+    try:
+        db.add(dataset)
+        db.commit()
+        db.refresh(dataset)
+
+        file_path = UPLOAD_DIR / f"dataset_{dataset.id}.csv"
+        file_path.write_bytes(contents)
+
+        dataset.file_path = str(file_path.resolve())
+        dataset.status = "ready"
+
+        db.commit()
+        db.refresh(dataset)
+
+        return dataset
+
+    except Exception:
+        db.rollback()
+
+        if "file_path" in locals() and file_path.exists():
+            file_path.unlink()
+
+        if dataset.id is not None:
+            db.query(Dataset).filter(
+                Dataset.id == dataset.id
+            ).delete()
+            db.commit()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save uploaded dataset."
+        )
+
+
 
 @app.get("/")
 def home():
     return {"message": "Welcome to ANVAYA", "status": "running"}
 
+
 @app.get("/api/health")
 def health():
     return {"status": "healthy", "application": "ANVAYA"}
 
+
 @app.post("/api/upload")
-async def upload_dataset(file: UploadFile = File(...)):
+async def upload_dataset(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db)
+):
     validate_file(file)
-    contents = await file.read()
-
-    if len(contents) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Maximum file size is 10 MB.")
-
+    contents = await get_file_contents(file)
     df = read_csv(contents)
+
     numeric_df = df.select_dtypes(include="number")
 
     summary = numeric_df.describe().round(2)
@@ -52,11 +123,13 @@ async def upload_dataset(file: UploadFile = File(...)):
     def aggregate(group_column):
         if group_column not in df.columns or "Revenue" not in df.columns:
             return []
+
         grouped = (
             df.groupby(group_column, dropna=False)["Revenue"]
             .sum()
             .reset_index()
         )
+
         return [
             {
                 "name": str(row[group_column]),
@@ -65,9 +138,20 @@ async def upload_dataset(file: UploadFile = File(...)):
             for _, row in grouped.iterrows()
         ]
 
-    preview_df = df.head(10).astype(object).where(pd.notna(df.head(10)), None)
+    preview_df = df.head(10).astype(object).where(
+        pd.notna(df.head(10)), None
+    )
+
+    dataset = save_dataset(
+    db,
+    file.filename,
+    len(df),
+    len(df.columns),
+    contents
+)
 
     return {
+        "dataset_id": dataset.id,
         "filename": file.filename,
         "rows": int(len(df)),
         "columns_count": int(len(df.columns)),
@@ -80,36 +164,33 @@ async def upload_dataset(file: UploadFile = File(...)):
         "revenue_by_category": aggregate("Category")
     }
 
+
 @app.post("/api/clean")
 async def clean_dataset(file: UploadFile = File(...)):
     validate_file(file)
-    contents = await file.read()
-
-    if len(contents) > 10 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Maximum file size is 10 MB.")
-
+    contents = await get_file_contents(file)
     df = read_csv(contents)
 
     original_rows = len(df)
     original_missing = int(df.isna().sum().sum())
     original_duplicates = int(df.duplicated().sum())
 
-    # Remove fully duplicated rows
     df = df.drop_duplicates().copy()
 
-    # Fill numeric missing values with column median
     for column in df.select_dtypes(include="number").columns:
         median = df[column].median()
         if pd.notna(median):
             df[column] = df[column].fillna(median)
 
-    # Fill categorical/text missing values with the most frequent value
-    for column in df.select_dtypes(include=["object", "category"]).columns:
+    for column in df.select_dtypes(
+        include=["object", "category"]
+    ).columns:
         mode = df[column].mode()
         fill_value = mode.iloc[0] if not mode.empty else "Unknown"
         df[column] = df[column].fillna(fill_value)
 
     remaining_missing = int(df.isna().sum().sum())
+
     preview = df.head(10).astype(object).where(
         pd.notna(df.head(10)), None
     )
@@ -124,3 +205,64 @@ async def clean_dataset(file: UploadFile = File(...)):
         "rows_removed": int(original_rows - len(df)),
         "cleaned_preview": preview.to_dict(orient="records")
     }
+
+
+@app.get("/api/datasets")
+def list_datasets(db: Session = Depends(get_db)):
+    datasets = (
+        db.query(Dataset)
+        .order_by(Dataset.created_at.desc())
+        .all()
+    )
+
+    return [
+        {
+            "id": dataset.id,
+            "filename": dataset.filename,
+            "rows": dataset.row_count,
+            "columns": dataset.column_count,
+            "status": dataset.status,
+            "created_at": dataset.created_at
+        }
+        for dataset in datasets
+    ]
+
+
+@app.delete("/api/datasets/{dataset_id}")
+def delete_dataset(
+    dataset_id: int,
+    db: Session = Depends(get_db)
+):
+    dataset = db.query(Dataset).filter(
+        Dataset.id == dataset_id
+    ).first()
+
+    if not dataset:
+        raise HTTPException(
+            status_code=404,
+            detail="Dataset not found."
+        )
+
+    try:
+        db.query(Report).filter(
+            Report.dataset_id == dataset_id
+        ).delete(synchronize_session=False)
+
+        db.query(AnalysisResult).filter(
+            AnalysisResult.dataset_id == dataset_id
+        ).delete(synchronize_session=False)
+
+        db.delete(dataset)
+        db.commit()
+
+        return {
+            "message": "Dataset deleted successfully.",
+            "dataset_id": dataset_id
+        }
+
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Could not delete dataset."
+        )

@@ -446,3 +446,26 @@ footer {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  color: #77766f;
+  font-size: 13px;
+  padding: 10px 14px;
+  border-radius: 6px;
+}
+
+.nav-link:hover,
+.nav-link.active {
+  color: #18232d;
+  background: #eae5db;
+}
