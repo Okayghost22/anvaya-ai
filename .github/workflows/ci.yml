@@ -16,6 +16,7 @@ jobs:
     env:
       DATABASE_URL: sqlite:///./anvaya_test.db
       JWT_SECRET_KEY: ci-isolated-jwt-secret-key-32-chars
+      GROQ_API_KEY: ""
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,7 +44,7 @@ jobs:
       - name: Run backend test suite (SQLite isolated)
         run: |
           mkdir -p ../test-results
-          pytest tests/test_api.py tests/test_analytics_routes.py tests/test_ai_routes.py tests/test_auth_and_ownership.py tests/test_database.py tests/test_ml_analytics.py tests/test_security_and_performance.py -v --junitxml=../test-results/backend-junit.xml
+          python -m pytest tests/test_api.py tests/test_analytics_routes.py tests/test_ai_routes.py tests/test_auth_and_ownership.py tests/test_database.py tests/test_ml_analytics.py tests/test_security_and_performance.py -v --junitxml=../test-results/backend-junit.xml
 
       - name: Upload backend test results
         if: always()
@@ -85,6 +86,7 @@ jobs:
     env:
       DATABASE_URL: sqlite:///./anvaya_test.db
       JWT_SECRET_KEY: ci-isolated-jwt-secret-key-32-chars
+      GROQ_API_KEY: ""
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -118,7 +120,7 @@ jobs:
         working-directory: backend
         run: |
           mkdir -p ../test-results
-          pytest tests/test_frontend_e2e.py tests/test_live_browser_integration.py -v --junitxml=../test-results/playwright-junit.xml
+          python -m pytest tests/test_frontend_e2e.py tests/test_live_browser_integration.py -v --junitxml=../test-results/playwright-junit.xml
 
       - name: Upload Playwright reports and screenshots
         if: always()
