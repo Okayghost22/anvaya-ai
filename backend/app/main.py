@@ -3,7 +3,6 @@ from app.models import User
 from app.routes.analytics import router as analytics_router
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from app.routes.reports import router as reports_router 
 from app.routes.reports import router as reports_router
 from sqlalchemy.orm import Session
 from app.routes.auth import router as auth_router
@@ -27,10 +26,14 @@ app.include_router(reports_router)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 
@@ -119,9 +122,9 @@ def health():
 @app.post("/api/upload")
 async def upload_dataset(
     file: UploadFile = File(...),
-    db: Session = Depends(get_db)
-):
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
+):
     validate_file(file)
     contents = await get_file_contents(file)
     df = read_csv(contents)
@@ -220,7 +223,10 @@ async def clean_dataset(file: UploadFile = File(...)):
 
 
 @app.get("/api/datasets")
-def list_datasets(db: Session = Depends(get_db)):
+def list_datasets(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
     datasets = (
         db.query(Dataset)
         .filter(Dataset.user_id == current_user.id)
@@ -244,7 +250,8 @@ def list_datasets(db: Session = Depends(get_db)):
 @app.delete("/api/datasets/{dataset_id}")
 def delete_dataset(
     dataset_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
     dataset = db.query(Dataset).filter(
         Dataset.id == dataset_id,

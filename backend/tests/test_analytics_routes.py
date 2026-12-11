@@ -1,7 +1,7 @@
 import pandas as pd
 
 
-def upload_dataset(client):
+def upload_dataset(client, auth_headers):
     csv_data = (
         "Date,Customer_ID,Revenue,Profit,Units_Sold\n"
         "2025-01-01,C1,1000,200,2\n"
@@ -10,6 +10,7 @@ def upload_dataset(client):
 
     response = client.post(
         "/api/upload",
+        headers=auth_headers,
         files={"file": ("test.csv", csv_data, "text/csv")}
     )
 
@@ -17,10 +18,10 @@ def upload_dataset(client):
     return response.json()["dataset_id"]
 
 
-def test_dataset_forecast_and_cache(client, monkeypatch):
+def test_dataset_forecast_and_cache(client, auth_headers, monkeypatch):
     import app.routes.analytics as analytics
 
-    dataset_id = upload_dataset(client)
+    dataset_id = upload_dataset(client, auth_headers)
     calls = {"count": 0}
 
     monkeypatch.setattr(
@@ -41,9 +42,9 @@ def test_dataset_forecast_and_cache(client, monkeypatch):
 
     url = f"/api/analytics/datasets/{dataset_id}/forecast"
 
-    first = client.get(url)
-    second = client.get(url)
-    refreshed = client.get(url + "?refresh=true")
+    first = client.get(url, headers=auth_headers)
+    second = client.get(url, headers=auth_headers)
+    refreshed = client.get(url + "?refresh=true", headers=auth_headers)
 
     assert first.status_code == 200
     assert first.json()["cached"] is False
@@ -52,10 +53,10 @@ def test_dataset_forecast_and_cache(client, monkeypatch):
     assert calls["count"] == 2
 
 
-def test_dataset_forecast_respects_days_parameter(client, monkeypatch):
+def test_dataset_forecast_respects_days_parameter(client, auth_headers, monkeypatch):
     import app.routes.analytics as analytics
 
-    dataset_id = upload_dataset(client)
+    dataset_id = upload_dataset(client, auth_headers)
 
     monkeypatch.setattr(
         analytics, "load_dataset",
@@ -71,27 +72,29 @@ def test_dataset_forecast_respects_days_parameter(client, monkeypatch):
     )
 
     response = client.get(
-        f"/api/analytics/datasets/{dataset_id}/forecast?days=14"
+        f"/api/analytics/datasets/{dataset_id}/forecast?days=14",
+        headers=auth_headers
     )
 
     assert response.status_code == 200
     assert response.json()["forecast_days"] == 14
 
 
-def test_dataset_forecast_rejects_invalid_days(client):
-    dataset_id = upload_dataset(client)
+def test_dataset_forecast_rejects_invalid_days(client, auth_headers):
+    dataset_id = upload_dataset(client, auth_headers)
 
     response = client.get(
-        f"/api/analytics/datasets/{dataset_id}/forecast?days=50"
+        f"/api/analytics/datasets/{dataset_id}/forecast?days=50",
+        headers=auth_headers
     )
 
     assert response.status_code == 422
 
 
-def test_dataset_segments_endpoint(client, monkeypatch):
+def test_dataset_segments_endpoint(client, auth_headers, monkeypatch):
     import app.routes.analytics as analytics
 
-    dataset_id = upload_dataset(client)
+    dataset_id = upload_dataset(client, auth_headers)
 
     monkeypatch.setattr(
         analytics, "load_dataset",
@@ -108,7 +111,8 @@ def test_dataset_segments_endpoint(client, monkeypatch):
     )
 
     response = client.get(
-        f"/api/analytics/datasets/{dataset_id}/segments"
+        f"/api/analytics/datasets/{dataset_id}/segments",
+        headers=auth_headers
     )
 
     assert response.status_code == 200
@@ -116,10 +120,10 @@ def test_dataset_segments_endpoint(client, monkeypatch):
     assert response.json()["cached"] is False
 
 
-def test_dataset_anomalies_endpoint(client, monkeypatch):
+def test_dataset_anomalies_endpoint(client, auth_headers, monkeypatch):
     import app.routes.analytics as analytics
 
-    dataset_id = upload_dataset(client)
+    dataset_id = upload_dataset(client, auth_headers)
 
     monkeypatch.setattr(
         analytics, "load_dataset",
@@ -137,17 +141,18 @@ def test_dataset_anomalies_endpoint(client, monkeypatch):
     )
 
     response = client.get(
-        f"/api/analytics/datasets/{dataset_id}/anomalies?limit=10"
+        f"/api/analytics/datasets/{dataset_id}/anomalies?limit=10",
+        headers=auth_headers
     )
 
     assert response.status_code == 200
     assert response.json()["anomalies_detected"] == 5
 
 
-def test_dataset_history_returns_saved_analyses(client, monkeypatch):
+def test_dataset_history_returns_saved_analyses(client, auth_headers, monkeypatch):
     import app.routes.analytics as analytics
 
-    dataset_id = upload_dataset(client)
+    dataset_id = upload_dataset(client, auth_headers)
 
     monkeypatch.setattr(
         analytics, "load_dataset",
@@ -163,11 +168,13 @@ def test_dataset_history_returns_saved_analyses(client, monkeypatch):
     )
 
     client.get(
-        f"/api/analytics/datasets/{dataset_id}/forecast"
+        f"/api/analytics/datasets/{dataset_id}/forecast",
+        headers=auth_headers
     )
 
     response = client.get(
-        f"/api/analytics/datasets/{dataset_id}/history"
+        f"/api/analytics/datasets/{dataset_id}/history",
+        headers=auth_headers
     )
 
     assert response.status_code == 200
@@ -179,15 +186,19 @@ def test_dataset_history_returns_saved_analyses(client, monkeypatch):
     )
 
 
-def test_dataset_history_returns_404_for_missing_dataset(client):
-    response = client.get("/api/analytics/datasets/99999/history")
+def test_dataset_history_returns_404_for_missing_dataset(client, auth_headers):
+    response = client.get(
+        "/api/analytics/datasets/99999/history",
+        headers=auth_headers
+    )
 
     assert response.status_code == 404
 
 
-def test_dynamic_analytics_returns_400_for_missing_dataset(client):
+def test_dynamic_analytics_returns_404_for_missing_dataset(client, auth_headers):
     response = client.get(
-        "/api/analytics/datasets/99999/forecast"
+        "/api/analytics/datasets/99999/forecast",
+        headers=auth_headers
     )
 
-    assert response.status_code == 400
+    assert response.status_code == 404

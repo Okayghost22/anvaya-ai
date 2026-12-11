@@ -1,27 +1,58 @@
-
 import json
 import os
+import socket
 import subprocess
 import time
 import urllib.request
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 FRONTEND_URL = "http://127.0.0.1:5173"
 
+
+def _is_port_in_use(port):
+    for family, host in [
+        (socket.AF_INET, "127.0.0.1"),
+        (socket.AF_INET6, "::1"),
+    ]:
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as sock:
+                sock.settimeout(0.3)
+                if sock.connect_ex((host, port)) == 0:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def _pick_frontend_port(preferred=5173):
+    if not _is_port_in_use(preferred):
+        return preferred
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+TEST_USER = {
+    "id": 1,
+    "name": "Aarav Analyst",
+    "email": "aarav@example.com",
+}
+TEST_TOKEN = "mock-jwt-token-anvaya"
+
 DATASET = {
     "id": 1,
     "filename": "sales.csv",
-    "row_count": 100,
-    "column_count": 5,
+    "rows": 100,
+    "columns": 5,
     "status": "ready",
 }
 
 UPLOAD_RESULT = {
+    "dataset_id": 1,
     "filename": "sales.csv",
     "rows": 100,
     "columns_count": 5,
@@ -103,13 +134,18 @@ ANOMALY_RESULT = {
     "cached": False,
 }
 
+REPORT_CONTENT = "# ANVAYA — Business Intelligence Report\n\n**Dataset:** sales.csv\n"
+
 
 @pytest.fixture(scope="session")
 def frontend_server():
+    global FRONTEND_URL
+    port = _pick_frontend_port(5173)
+    FRONTEND_URL = f"http://127.0.0.1:{port}"
     command = (
-        "npm.cmd run dev -- --host 127.0.0.1 --port 5173 --strictPort"
+        f"npm.cmd run dev -- --host 127.0.0.1 --port {port} --strictPort --bypass-lock"
         if os.name == "nt"
-        else "npm run dev -- --host 127.0.0.1 --port 5173 --strictPort"
+        else f"npm run dev -- --host 127.0.0.1 --port {port} --strictPort --bypass-lock"
     )
 
     process = subprocess.Popen(
@@ -164,13 +200,45 @@ def mock_backend(page):
     def handle_request(route):
         request = route.request
         url = request.url
+        if ":8000" not in url:
+            route.continue_()
+            return
+
         path = url.split(":8000")[-1].split("?")[0]
         method = request.method
+        auth_header = request.headers.get("authorization", "")
 
         body = None
         status = 200
 
-        if path == "/api/upload" and method == "POST":
+        if path == "/api/auth/login" and method == "POST":
+            body = {
+                "message": "Login successful.",
+                "access_token": TEST_TOKEN,
+                "token_type": "bearer",
+                "user": TEST_USER,
+            }
+
+        elif path == "/api/auth/signup" and method == "POST":
+            body = {
+                "message": "Account created successfully.",
+                "access_token": TEST_TOKEN,
+                "token_type": "bearer",
+                "user": TEST_USER,
+            }
+
+        elif path == "/api/auth/me" and method == "GET":
+            if auth_header == f"Bearer {TEST_TOKEN}":
+                body = TEST_USER
+            else:
+                status = 401
+                body = {"detail": "Invalid or expired authentication token."}
+
+        elif auth_header != f"Bearer {TEST_TOKEN}" and path != "/api/clean":
+            status = 401
+            body = {"detail": "Not authenticated"}
+
+        elif path == "/api/upload" and method == "POST":
             body = UPLOAD_RESULT
 
         elif path == "/api/clean" and method == "POST":
@@ -183,6 +251,9 @@ def mock_backend(page):
 
         elif path == "/api/datasets" and method == "GET":
             body = [DATASET]
+
+        elif path == "/api/datasets/1" and method == "DELETE":
+            body = {"message": "Dataset deleted successfully.", "dataset_id": 1}
 
         elif path.endswith("/forecast") and method == "GET":
             body = FORECAST_RESULT
@@ -232,6 +303,50 @@ def mock_backend(page):
                 "status": "success",
             }
 
+        elif path == "/api/reports/datasets/1" and method == "POST":
+            body = {
+                "status": "success",
+                "report_id": 7,
+                "dataset_id": 1,
+                "title": "Business Intelligence Report - sales.csv",
+                "content": REPORT_CONTENT,
+                "created_at": "2026-12-11T10:00:00",
+            }
+
+        elif path == "/api/reports/datasets/1" and method == "GET":
+            body = {
+                "dataset_id": 1,
+                "total": 1,
+                "reports": [
+                    {
+                        "id": 7,
+                        "title": "Business Intelligence Report - sales.csv",
+                        "created_at": "2026-12-11T10:00:00",
+                    }
+                ],
+            }
+
+        elif path == "/api/reports/7" and method == "GET":
+            body = {
+                "id": 7,
+                "dataset_id": 1,
+                "title": "Business Intelligence Report - sales.csv",
+                "content": REPORT_CONTENT,
+                "created_at": "2026-12-11T10:00:00",
+            }
+
+        elif path == "/api/reports/7/download" and method == "GET":
+            route.fulfill(
+                status=200,
+                headers={
+                    "Content-Type": "text/markdown; charset=utf-8",
+                    "Content-Disposition": 'attachment; filename="anvaya_report_7.md"',
+                    "Access-Control-Expose-Headers": "Content-Disposition",
+                },
+                body=REPORT_CONTENT,
+            )
+            return
+
         else:
             status = 404
             body = {"detail": f"Unmocked API request: {path}"}
@@ -245,15 +360,61 @@ def mock_backend(page):
     page.route("**/*", handle_request)
 
 
+def authenticate_session(page):
+    page.goto(FRONTEND_URL + "/login")
+    page.evaluate(
+        f'sessionStorage.setItem("anvaya_access_token", "{TEST_TOKEN}");'
+    )
+
+
+def test_unauthenticated_redirects_and_auth_pages(page):
+    mock_backend(page)
+    page_errors = []
+    console_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.on(
+        "console",
+        lambda msg: console_errors.append(msg.text)
+        if msg.type == "error"
+        else None,
+    )
+
+    for protected_path in ["/workspace", "/analytics", "/ai-insights", "/reports"]:
+        page.goto(FRONTEND_URL + protected_path)
+        page.wait_for_url("**/login")
+        expect(page.get_by_role("heading", name="Sign in.")).to_be_visible()
+
+    page.get_by_role("link", name="Create an account").click()
+    page.wait_for_url("**/signup")
+    expect(page.get_by_role("heading", name="Create account.")).to_be_visible()
+
+    page.get_by_label("Full name").fill("Aarav Analyst")
+    page.get_by_label("Email").fill("aarav@example.com")
+    page.get_by_label("Password").fill("password123")
+    page.get_by_role("button", name="Create account").click()
+
+    page.wait_for_url("**/workspace")
+    expect(page.get_by_role("heading", name="Data workspace.")).to_be_visible()
+    expect(page.get_by_text("Aarav Analyst")).to_be_visible()
+
+    page.get_by_role("button", name="Logout").click()
+    page.wait_for_url("**/login")
+    expect(page.get_by_role("heading", name="Sign in.")).to_be_visible()
+
+    assert not page_errors, page_errors
+    assert not console_errors, console_errors
+
+
 def test_workspace_upload_and_clean(page):
     mock_backend(page)
     page_errors = []
     page.on("pageerror", lambda error: page_errors.append(str(error)))
 
+    authenticate_session(page)
     page.goto(FRONTEND_URL + "/workspace")
 
-    assert page.get_by_role("heading", name="Data workspace.").is_visible()
-    assert page.get_by_role("heading", name="Start with your data.").is_visible()
+    expect(page.get_by_role("heading", name="Data workspace.")).to_be_visible()
+    expect(page.get_by_role("heading", name="Start with your data.")).to_be_visible()
 
     page.locator('input[type="file"]').first.set_input_files({
         "name": "sales.csv",
@@ -261,15 +422,15 @@ def test_workspace_upload_and_clean(page):
         "buffer": b"Date,Revenue\n2025-01-01,1000\n",
     })
 
-    assert page.get_by_text("sales.csv").first.is_visible()
-    assert page.get_by_text("Total records").is_visible()
-    assert page.get_by_text("100", exact=True).first.is_visible()
-    assert page.get_by_role("heading", name="Dataset preview").is_visible()
+    expect(page.get_by_text("sales.csv").first).to_be_visible()
+    expect(page.get_by_text("Total records")).to_be_visible()
+    expect(page.get_by_text("100", exact=True).first).to_be_visible()
+    expect(page.get_by_role("heading", name="Dataset preview")).to_be_visible()
 
     page.get_by_role("button", name="Run data cleaning").click()
 
-    assert page.get_by_role("heading", name="Cleaning report").is_visible()
-    assert page.get_by_text("Cleaning completed.").is_visible()
+    expect(page.get_by_role("heading", name="Cleaning report")).to_be_visible()
+    expect(page.get_by_text("Cleaning completed.")).to_be_visible()
 
     assert not page_errors, page_errors
 
@@ -279,14 +440,15 @@ def test_analytics_dashboard(page):
     page_errors = []
     page.on("pageerror", lambda error: page_errors.append(str(error)))
 
+    authenticate_session(page)
     page.goto(FRONTEND_URL + "/analytics")
 
     page.get_by_label("SELECT DATASET").select_option("1")
 
-    assert page.get_by_role("heading", name="Business Analytics").is_visible()
-    assert page.get_by_text("Sales Forecast").is_visible()
-    assert page.get_by_text("Customer Segmentation").is_visible()
-    assert page.get_by_text("Anomaly Detection").is_visible()
+    expect(page.get_by_role("heading", name="Business Analytics")).to_be_visible()
+    expect(page.get_by_text("Sales Forecast")).to_be_visible()
+    expect(page.get_by_text("Customer Segmentation")).to_be_visible()
+    expect(page.get_by_text("Anomaly Detection")).to_be_visible()
 
     assert page.get_by_text("Cached result").count() == 0
     assert page.get_by_text("Freshly generated").count() >= 1
@@ -299,45 +461,76 @@ def test_ai_insights_generation_and_history(page):
     page_errors = []
     page.on("pageerror", lambda error: page_errors.append(str(error)))
 
+    authenticate_session(page)
     page.goto(FRONTEND_URL + "/ai-insights")
 
     page.get_by_role(
         "button", name="Generate AI Insights"
     ).click()
 
-    assert page.get_by_role(
-        "heading", name="Generated Business Intelligence"
-    ).is_visible()
+    expect(
+        page.get_by_role("heading", name="Generated Business Intelligence")
+    ).to_be_visible()
 
-    assert page.get_by_text("Revenue is growing.").is_visible()
-    assert page.get_by_text("Previous business insight.").is_visible()
+    expect(page.get_by_text("Revenue is growing.")).to_be_visible()
+    page.get_by_role("button", name="Insight #10").click()
+    expect(page.get_by_text("Previous business insight.")).to_be_visible()
+
+    assert not page_errors, page_errors
+
+
+def test_reports_preview_and_authenticated_download(page):
+    mock_backend(page)
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+
+    authenticate_session(page)
+    page.goto(FRONTEND_URL + "/reports")
+
+    expect(page.get_by_role("heading", name="Business Reports.")).to_be_visible()
+    expect(
+        page.get_by_role(
+            "heading", name="ANVAYA — Business Intelligence Report"
+        )
+    ).to_be_visible()
+
+    with page.expect_download() as download_info:
+        page.get_by_role("button", name="Download").click()
+    download = download_info.value
+    assert download.suggested_filename == "anvaya_report_7.md"
 
     assert not page_errors, page_errors
 
 
 def test_navigation_between_all_pages(page):
     mock_backend(page)
+    authenticate_session(page)
     page.goto(FRONTEND_URL + "/workspace")
 
     page.get_by_role("link", name="Business Analytics").click()
-    assert page.get_by_role("heading", name="Business Analytics").is_visible()
+    expect(page.get_by_role("heading", name="Business Analytics")).to_be_visible()
 
     page.get_by_role("link", name="AI Insights").click()
-    assert page.get_by_role("heading", name="AI Business Insights").is_visible()
+    expect(page.get_by_role("heading", name="AI Business Insights")).to_be_visible()
+
+    page.get_by_role("link", name="Reports").click()
+    expect(page.get_by_role("heading", name="Business Reports.")).to_be_visible()
 
     page.get_by_role("link", name="Data Workspace").click()
-    assert page.get_by_role("heading", name="Data workspace.").is_visible()
+    expect(page.get_by_role("heading", name="Data workspace.")).to_be_visible()
 
 
 def test_mobile_responsive_pages(page):
     mock_backend(page)
+    authenticate_session(page)
     page.set_viewport_size({"width": 390, "height": 844})
 
     for path, heading in [
         ("/workspace", "Data workspace."),
         ("/analytics", "Business Analytics"),
         ("/ai-insights", "AI Business Insights"),
+        ("/reports", "Business Reports."),
     ]:
         page.goto(FRONTEND_URL + path)
-        assert page.get_by_role("heading", name=heading).is_visible()
-        assert page.locator("body").is_visible()
+        expect(page.get_by_role("heading", name=heading)).to_be_visible()
+        expect(page.locator("body")).to_be_visible()

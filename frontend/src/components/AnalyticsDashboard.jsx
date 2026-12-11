@@ -1,21 +1,29 @@
-
-import { useEffect, useState } from "react";
-import axios from "axios";
+import { useCallback, useEffect, useState } from "react";
 import {
-    LineChart, Line, XAxis, YAxis, CartesianGrid,
-    Tooltip, ResponsiveContainer,
-    BarChart, Bar
+    LineChart,
+    Line,
+    XAxis,
+    YAxis,
+    CartesianGrid,
+    Tooltip,
+    ResponsiveContainer,
+    BarChart,
+    Bar,
 } from "recharts";
+import api, {
+    extractErrorMessage,
+    getSelectedDatasetId,
+    setSelectedDatasetId,
+} from "../api";
 
 import "./AnalyticsDashboard.css";
-
-const API = "http://127.0.0.1:8000/api";
 
 export default function AnalyticsDashboard() {
     const [history, setHistory] = useState([]);
     const [cacheStatus, setCacheStatus] = useState({});
     const [datasets, setDatasets] = useState([]);
-    const [selectedId, setSelectedId] = useState("");
+    const [processingCount, setProcessingCount] = useState(0);
+    const [selectedId, setSelectedId] = useState(() => getSelectedDatasetId());
 
     const [forecast, setForecast] = useState([]);
     const [segments, setSegments] = useState([]);
@@ -27,137 +35,156 @@ export default function AnalyticsDashboard() {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
 
-    // Fetch uploaded datasets
-    const loadDatasets = async () => {
+    const clearAnalytics = useCallback(() => {
+        setForecast([]);
+        setSegments([]);
+        setAnomalies([]);
+        setAnomalyCount(0);
+        setAvailability({});
+        setHistory([]);
+    }, []);
+
+    const loadDatasets = useCallback(async () => {
         setLoadingDatasets(true);
         setError("");
 
         try {
-            const response = await axios.get(`${API}/datasets`);
+            const response = await api.get("/api/datasets");
 
             const allDatasets = Array.isArray(response.data)
                 ? response.data
                 : response.data.datasets || [];
 
             const readyDatasets = allDatasets.filter(
-                item => item.status?.toLowerCase() === "ready"
+                (item) => item.status?.toLowerCase() === "ready"
             );
 
             setDatasets(readyDatasets);
+            setProcessingCount(allDatasets.length - readyDatasets.length);
 
-            // Clear selection if its dataset is no longer available
-            if (
-                selectedId &&
-                !readyDatasets.some(item => String(item.id) === String(selectedId))
-            ) {
-                setSelectedId("");
+            setSelectedId((prev) => {
+                if (
+                    prev &&
+                    readyDatasets.some(
+                        (item) => String(item.id) === String(prev)
+                    )
+                ) {
+                    return prev;
+                }
+                setSelectedDatasetId("");
                 clearAnalytics();
-            }
-
+                return "";
+            });
         } catch (err) {
             setError(
-                err.response?.data?.detail ||
-                "Unable to fetch datasets. Check backend connection."
+                extractErrorMessage(
+                    err,
+                    "Unable to fetch datasets. Check backend connection."
+                )
             );
         } finally {
             setLoadingDatasets(false);
         }
-    };
+    }, [clearAnalytics]);
 
-    const clearAnalytics = () => {
-        setForecast([]);
-        setSegments([]);
-        setAnomalies([]);
-        setAnomalyCount(0);
-        setAvailability({});
-    };
+    const loadAnalytics = useCallback(
+        async (datasetId, refresh = false) => {
+            if (!datasetId) return;
 
-    // Fetch analytics for selected dataset only
+            setLoading(true);
+            setError("");
 
-    const loadAnalytics = async (datasetId, refresh = false) => {
-        if (!datasetId) return;
+            try {
+                const options = { params: refresh ? { refresh: true } : {} };
 
-        setLoading(true);
-        setError("");
+                const [forecastRes, segmentRes, anomalyRes] =
+                    await Promise.all([
+                        api.get(
+                            `/api/analytics/datasets/${datasetId}/forecast?days=7`,
+                            options
+                        ),
+                        api.get(
+                            `/api/analytics/datasets/${datasetId}/segments`,
+                            options
+                        ),
+                        api.get(
+                            `/api/analytics/datasets/${datasetId}/anomalies?limit=10`,
+                            options
+                        ),
+                    ]);
 
-        try {
-            const options = { params: refresh ? { refresh: true } : {} };
+                const forecastData = forecastRes.data;
+                const segmentData = segmentRes.data;
+                const anomalyData = anomalyRes.data;
 
-            const [forecastRes, segmentRes, anomalyRes] =
-                await Promise.all([
-                    axios.get(
-                        `${API}/analytics/datasets/${datasetId}/forecast?days=7`,
-                        options
-                    ),
-                    axios.get(
-                        `${API}/analytics/datasets/${datasetId}/segments`,
-                        options
-                    ),
-                    axios.get(
-                        `${API}/analytics/datasets/${datasetId}/anomalies?limit=10`,
-                        options
+                setAvailability({
+                    forecast: forecastData.available,
+                    segments: segmentData.available,
+                    anomalies: anomalyData.available,
+                });
+
+                setForecast(forecastData.forecast || []);
+                setSegments(segmentData.segments || []);
+                setAnomalies(anomalyData.anomalies || []);
+                setAnomalyCount(anomalyData.anomalies_detected || 0);
+
+                setCacheStatus({
+                    forecast: forecastData.cached,
+                    segments: segmentData.cached,
+                    anomalies: anomalyData.cached,
+                });
+
+                const historyRes = await api.get(
+                    `/api/analytics/datasets/${datasetId}/history`
+                );
+
+                setHistory(historyRes.data.history || []);
+            } catch (err) {
+                if (err.response?.status === 404) {
+                    setSelectedDatasetId("");
+                    setSelectedId("");
+                    clearAnalytics();
+                    await loadDatasets();
+                }
+                setError(
+                    extractErrorMessage(
+                        err,
+                        "Unable to load analytics for this dataset."
                     )
-                ]);
-
-            const forecastData = forecastRes.data;
-            const segmentData = segmentRes.data;
-            const anomalyData = anomalyRes.data;
-
-            setAvailability({
-                forecast: forecastData.available,
-                segments: segmentData.available,
-                anomalies: anomalyData.available
-            });
-
-            setForecast(forecastData.forecast || []);
-            setSegments(segmentData.segments || []);
-            setAnomalies(anomalyData.anomalies || []);
-            setAnomalyCount(anomalyData.anomalies_detected || 0);
-
-            setCacheStatus({
-                forecast: forecastData.cached,
-                segments: segmentData.cached,
-                anomalies: anomalyData.cached
-            });
-
-            // Fetch updated analysis history
-            const historyRes = await axios.get(
-                `${API}/analytics/datasets/${datasetId}/history`
-            );
-
-            setHistory(historyRes.data.history || []);
-
-        } catch (err) {
-            setError(
-                err.response?.data?.detail ||
-                "Unable to load analytics for this dataset."
-            );
-        } finally {
-            setLoading(false);
-        }
-    };
-
+                );
+            } finally {
+                setLoading(false);
+            }
+        },
+        [clearAnalytics, loadDatasets]
+    );
 
     useEffect(() => {
-        loadDatasets();
-    }, []);
+        void loadDatasets();
+    }, [loadDatasets]);
 
     useEffect(() => {
         if (selectedId) {
-            loadAnalytics(selectedId);
-        } else {
+            void loadAnalytics(selectedId);
+        }
+    }, [selectedId, loadAnalytics]);
+
+    const handleSelectDataset = (nextId) => {
+        setSelectedId(nextId);
+        setSelectedDatasetId(nextId);
+        if (!nextId) {
             clearAnalytics();
         }
-    }, [selectedId]);
+    };
 
-    const money = value =>
+    const money = (value) =>
         new Intl.NumberFormat("en-IN", {
             style: "currency",
             currency: "INR",
-            maximumFractionDigits: 0
+            maximumFractionDigits: 0,
         }).format(value || 0);
 
-    const formatCell = value => {
+    const formatCell = (value) => {
         if (value === null || value === undefined) return "—";
         if (typeof value === "object") return JSON.stringify(value);
         return String(value);
@@ -165,8 +192,8 @@ export default function AnalyticsDashboard() {
 
     const anomalyColumns = anomalies.length
         ? Object.keys(anomalies[0])
-            .filter(key => !["Anomaly_Score", "Anomaly"].includes(key))
-            .slice(0, 5)
+              .filter((key) => !["Anomaly_Score", "Anomaly"].includes(key))
+              .slice(0, 5)
         : [];
 
     const totalForecast = forecast.reduce(
@@ -186,14 +213,15 @@ export default function AnalyticsDashboard() {
         return (
             <div className="anv-state">
                 <p>{error}</p>
-                <button onClick={loadDatasets}>Retry</button>
+                <button type="button" onClick={loadDatasets}>
+                    Retry
+                </button>
             </div>
         );
     }
 
     return (
         <section className="anv-dashboard">
-
             <div className="anv-heading">
                 <div>
                     <p className="anv-eyebrow">INTELLIGENCE CENTER</p>
@@ -202,9 +230,10 @@ export default function AnalyticsDashboard() {
                 </div>
 
                 <button
+                    type="button"
                     onClick={() => {
-                        if (selectedId) loadAnalytics(selectedId, true);
-                        else loadDatasets();
+                        if (selectedId) void loadAnalytics(selectedId, true);
+                        else void loadDatasets();
                     }}
                     disabled={loading}
                 >
@@ -212,46 +241,49 @@ export default function AnalyticsDashboard() {
                 </button>
             </div>
 
-            {/* Dataset Selection */}
             <div className="anv-card anv-dataset-selector">
-                <label htmlFor="dataset-select">
-                    SELECT DATASET
-                </label>
+                <label htmlFor="dataset-select">SELECT DATASET</label>
 
                 <select
                     id="dataset-select"
                     value={selectedId}
-                    onChange={e => setSelectedId(e.target.value)}
+                    onChange={(e) => handleSelectDataset(e.target.value)}
+                    disabled={loading || datasets.length === 0}
                 >
-                    <option value="">Choose an uploaded dataset...</option>
+                    <option value="">
+                        {datasets.length === 0
+                            ? "No ready datasets available"
+                            : "Choose an uploaded dataset..."}
+                    </option>
 
-                    {datasets.map(dataset => (
+                    {datasets.map((dataset) => (
                         <option key={dataset.id} value={dataset.id}>
-                            {dataset.filename} ({dataset.row_count} rows)
+                            {dataset.filename} ({dataset.rows ?? dataset.row_count ?? 0} rows)
                         </option>
                     ))}
                 </select>
 
-                {selectedId && (
-                    <span>
-                        Dataset ID: {selectedId}
-                    </span>
-                )}
+                {selectedId && <span>Dataset ID: {selectedId}</span>}
             </div>
 
-            {/* No datasets */}
             {datasets.length === 0 && (
                 <div className="anv-state">
-                    <h3>No datasets available</h3>
+                    <h3>
+                        {processingCount > 0
+                            ? "Datasets are still processing"
+                            : "No datasets available"}
+                    </h3>
                     <p>
-                        Upload a CSV file in Data Workspace before generating
-                        business analytics.
+                        {processingCount > 0
+                            ? "One or more uploaded datasets are still being prepared. Refresh shortly."
+                            : "Upload a CSV file in Data Workspace before generating business analytics."}
                     </p>
-                    <button onClick={loadDatasets}>Refresh datasets</button>
+                    <button type="button" onClick={loadDatasets}>
+                        Refresh datasets
+                    </button>
                 </div>
             )}
 
-            {/* Dataset not selected */}
             {datasets.length > 0 && !selectedId && (
                 <div className="anv-state">
                     <h3>Select a dataset to begin</h3>
@@ -271,7 +303,10 @@ export default function AnalyticsDashboard() {
             {selectedId && error && !loading && (
                 <div className="anv-state">
                     <p>{error}</p>
-                    <button onClick={() => loadAnalytics(selectedId)}>
+                    <button
+                        type="button"
+                        onClick={() => loadAnalytics(selectedId)}
+                    >
                         Retry
                     </button>
                 </div>
@@ -311,11 +346,12 @@ export default function AnalyticsDashboard() {
                         </article>
                     </div>
 
-                    {/* Forecast */}
                     <div className="anv-card anv-chart">
                         <h3>Sales Forecast</h3>
                         <span className="anv-cache-label">
-                            {cacheStatus.forecast ? "Cached result" : "Freshly generated"}
+                            {cacheStatus.forecast
+                                ? "Cached result"
+                                : "Freshly generated"}
                         </span>
                         <p>Predicted daily revenue for the next seven days.</p>
 
@@ -325,7 +361,7 @@ export default function AnalyticsDashboard() {
                                     <CartesianGrid strokeDasharray="3 3" />
                                     <XAxis dataKey="date" />
                                     <YAxis />
-                                    <Tooltip formatter={value => money(value)} />
+                                    <Tooltip formatter={(value) => money(value)} />
                                     <Line
                                         type="monotone"
                                         dataKey="predicted_revenue"
@@ -344,7 +380,6 @@ export default function AnalyticsDashboard() {
                         )}
                     </div>
 
-                    {/* Segmentation */}
                     <div className="anv-card anv-chart">
                         <h3>Customer Segmentation</h3>
 
@@ -362,7 +397,7 @@ export default function AnalyticsDashboard() {
                                         <CartesianGrid strokeDasharray="3 3" />
                                         <XAxis dataKey="segment" />
                                         <YAxis />
-                                        <Tooltip formatter={value => money(value)} />
+                                        <Tooltip formatter={(value) => money(value)} />
                                         <Bar
                                             dataKey="average_revenue"
                                             fill="#B96D4C"
@@ -371,7 +406,7 @@ export default function AnalyticsDashboard() {
                                 </ResponsiveContainer>
 
                                 <div className="anv-segments">
-                                    {segments.map(segment => (
+                                    {segments.map((segment) => (
                                         <div key={segment.segment}>
                                             <strong>
                                                 Segment {segment.segment}
@@ -381,7 +416,7 @@ export default function AnalyticsDashboard() {
                                             </span>
                                             <span>
                                                 {segment.average_profit !== null &&
-                                                    segment.average_profit !== undefined
+                                                segment.average_profit !== undefined
                                                     ? `${money(segment.average_profit)} avg. profit`
                                                     : "Profit data unavailable"}
                                             </span>
@@ -398,7 +433,6 @@ export default function AnalyticsDashboard() {
                         )}
                     </div>
 
-
                     <div className="anv-card anv-chart">
                         <h3>Analysis History</h3>
                         <p>Previously generated insights for this dataset.</p>
@@ -407,14 +441,18 @@ export default function AnalyticsDashboard() {
                             <p>No saved analyses yet.</p>
                         ) : (
                             <div className="anv-history">
-                                {history.map(item => (
+                                {history.map((item) => (
                                     <div className="anv-history-item" key={item.id}>
                                         <div>
                                             <strong>
-                                                {item.analysis_type.replaceAll("_", " ").toUpperCase()}
+                                                {item.analysis_type
+                                                    .replaceAll("_", " ")
+                                                    .toUpperCase()}
                                             </strong>
                                             <span>
-                                                {new Date(item.created_at).toLocaleString("en-IN")}
+                                                {new Date(
+                                                    item.created_at
+                                                ).toLocaleString("en-IN")}
                                             </span>
                                         </div>
 
@@ -427,8 +465,6 @@ export default function AnalyticsDashboard() {
                         )}
                     </div>
 
-
-                    {/* Anomalies */}
                     <div className="anv-card anv-chart">
                         <h3>Anomaly Detection</h3>
                         <span className="anv-cache-label">
@@ -436,14 +472,16 @@ export default function AnalyticsDashboard() {
                                 ? "Cached result"
                                 : "Freshly generated"}
                         </span>
-                        <p>Transactions flagged as unusual by Isolation Forest.</p>
+                        <p>
+                            Transactions flagged as unusual by Isolation Forest.
+                        </p>
 
                         {availability.anomalies && anomalies.length > 0 ? (
                             <div className="anv-table-wrap">
                                 <table className="anv-table">
                                     <thead>
                                         <tr>
-                                            {anomalyColumns.map(column => (
+                                            {anomalyColumns.map((column) => (
                                                 <th key={column}>{column}</th>
                                             ))}
                                             <th>Status</th>
@@ -453,7 +491,7 @@ export default function AnalyticsDashboard() {
                                     <tbody>
                                         {anomalies.map((item, index) => (
                                             <tr key={index}>
-                                                {anomalyColumns.map(column => (
+                                                {anomalyColumns.map((column) => (
                                                     <td key={column}>
                                                         {formatCell(item[column])}
                                                     </td>

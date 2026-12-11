@@ -29,6 +29,8 @@ footer {
 .navbar {
   padding-bottom: 25px;
   border-bottom: 1px solid #ded8cc;
+  gap: 16px;
+  flex-wrap: wrap;
 }
 
 .brand {
@@ -450,7 +452,8 @@ footer {
 .nav-links {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .nav-link {
@@ -460,12 +463,193 @@ footer {
   text-decoration: none;
   color: #77766f;
   font-size: 13px;
-  padding: 10px 14px;
+  padding: 9px 13px;
   border-radius: 6px;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .nav-link:hover,
 .nav-link.active {
   color: #18232d;
   background: #eae5db;
+  font-weight: 500;
+}
+
+.nav-user-actions,
+.nav-auth-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.nav-user-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  letter-spacing: 0.4px;
+  color: #18232d;
+  padding: 7px 11px;
+  background: #ebe5da;
+  border-radius: 6px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid #d2cabd;
+  border-radius: 6px;
+  background: transparent;
+  color: #18232d;
+  font-size: 12px;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.nav-logout-btn:hover {
+  background: #18232d;
+  border-color: #18232d;
+  color: #f4f0e8;
+}
+
+.saved-datasets-panel {
+  margin-top: 28px;
+}
+
+.saved-datasets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.saved-dataset-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  background: #f8f5ef;
+  border: 1px solid #e2dcd0;
+}
+
+.saved-dataset-row.selected {
+  border-color: #b96d4c;
+  background: #f3ece2;
+}
+
+.saved-dataset-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.saved-dataset-meta strong {
+  font-size: 14px;
+  color: #18232d;
+  overflow-wrap: anywhere;
+}
+
+.saved-dataset-meta span {
+  font-size: 12px;
+  color: #77766f;
+}
+
+.saved-dataset-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.dataset-select-btn,
+.dataset-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  font-size: 12px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.dataset-select-btn {
+  background: #18232d;
+  color: #f4f0e8;
+  border: 1px solid #18232d;
+}
+
+.dataset-select-btn.active {
+  background: #b96d4c;
+  border-color: #b96d4c;
+}
+
+.dataset-delete-btn {
+  background: transparent;
+  color: #9a3d31;
+  border: 1px solid #dfc5bf;
+}
+
+.dataset-delete-btn:hover:not(:disabled) {
+  background: #f9e9e5;
+}
+
+.dataset-select-btn:disabled,
+.dataset-delete-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.workspace-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 15px;
+  margin-bottom: 18px;
+  font-size: 13px;
+}
+
+.workspace-feedback.error {
+  background: #f9e9e5;
+  border: 1px solid #ebd0c9;
+  color: #9a3d31;
+  margin-top: 0;
+}
+
+.workspace-feedback.success {
+  background: #eaf1e9;
+  border: 1px solid #c9decb;
+  color: #426449;
+}
+
+@media (max-width: 900px) {
+  .navbar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .nav-right {
+    width: 100%;
+    display: flex;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 650px) {
+  .saved-dataset-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .saved-dataset-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
 }

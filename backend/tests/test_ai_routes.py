@@ -1,4 +1,4 @@
-def upload_dataset(client):
+def upload_dataset(client, auth_headers):
     csv_data = (
         "Date,Customer_ID,Revenue,Profit,Units_Sold\n"
         "2025-01-01,C1,1000,200,2\n"
@@ -7,6 +7,7 @@ def upload_dataset(client):
 
     response = client.post(
         "/api/upload",
+        headers=auth_headers,
         files={"file": ("test.csv", csv_data, "text/csv")}
     )
 
@@ -14,7 +15,7 @@ def upload_dataset(client):
     return response.json()["dataset_id"]
 
 
-def create_saved_analytics(client, monkeypatch, dataset_id):
+def create_saved_analytics(client, auth_headers, monkeypatch, dataset_id):
     import app.routes.analytics as analytics
     import pandas as pd
 
@@ -32,16 +33,17 @@ def create_saved_analytics(client, monkeypatch, dataset_id):
     )
 
     response = client.get(
-        f"/api/analytics/datasets/{dataset_id}/forecast"
+        f"/api/analytics/datasets/{dataset_id}/forecast",
+        headers=auth_headers
     )
     assert response.status_code == 200
 
 
-def test_ai_insights_success_and_saved_history(client, monkeypatch):
+def test_ai_insights_success_and_saved_history(client, auth_headers, monkeypatch):
     import app.routes.ai as ai
 
-    dataset_id = upload_dataset(client)
-    create_saved_analytics(client, monkeypatch, dataset_id)
+    dataset_id = upload_dataset(client, auth_headers)
+    create_saved_analytics(client, auth_headers, monkeypatch, dataset_id)
 
     monkeypatch.setattr(
         ai,
@@ -50,7 +52,8 @@ def test_ai_insights_success_and_saved_history(client, monkeypatch):
     )
 
     response = client.post(
-        f"/api/ai/datasets/{dataset_id}/insights"
+        f"/api/ai/datasets/{dataset_id}/insights",
+        headers=auth_headers
     )
 
     assert response.status_code == 200
@@ -61,7 +64,8 @@ def test_ai_insights_success_and_saved_history(client, monkeypatch):
     assert "Revenue is increasing" in body["insights"]
 
     history = client.get(
-        f"/api/ai/datasets/{dataset_id}/history"
+        f"/api/ai/datasets/{dataset_id}/history",
+        headers=auth_headers
     )
 
     assert history.status_code == 200
@@ -69,28 +73,32 @@ def test_ai_insights_success_and_saved_history(client, monkeypatch):
     assert "Revenue is increasing" in history.json()["history"][0]["insights"]
 
 
-def test_ai_insights_rejects_missing_dataset(client):
-    response = client.post("/api/ai/datasets/99999/insights")
+def test_ai_insights_rejects_missing_dataset(client, auth_headers):
+    response = client.post(
+        "/api/ai/datasets/99999/insights",
+        headers=auth_headers
+    )
 
     assert response.status_code == 404
 
 
-def test_ai_insights_requires_analytics_first(client):
-    dataset_id = upload_dataset(client)
+def test_ai_insights_requires_analytics_first(client, auth_headers):
+    dataset_id = upload_dataset(client, auth_headers)
 
     response = client.post(
-        f"/api/ai/datasets/{dataset_id}/insights"
+        f"/api/ai/datasets/{dataset_id}/insights",
+        headers=auth_headers
     )
 
     assert response.status_code == 400
     assert "Generate analytics" in response.json()["detail"]
 
 
-def test_ai_insights_handles_runtime_error(client, monkeypatch):
+def test_ai_insights_handles_runtime_error(client, auth_headers, monkeypatch):
     import app.routes.ai as ai
 
-    dataset_id = upload_dataset(client)
-    create_saved_analytics(client, monkeypatch, dataset_id)
+    dataset_id = upload_dataset(client, auth_headers)
+    create_saved_analytics(client, auth_headers, monkeypatch, dataset_id)
 
     def failing_ai(analytics):
         raise RuntimeError("AI service unavailable")
@@ -98,18 +106,19 @@ def test_ai_insights_handles_runtime_error(client, monkeypatch):
     monkeypatch.setattr(ai, "generate_business_insights", failing_ai)
 
     response = client.post(
-        f"/api/ai/datasets/{dataset_id}/insights"
+        f"/api/ai/datasets/{dataset_id}/insights",
+        headers=auth_headers
     )
 
     assert response.status_code == 503
     assert "AI service unavailable" in response.json()["detail"]
 
 
-def test_ai_insights_handles_rate_limit(client, monkeypatch):
+def test_ai_insights_handles_rate_limit(client, auth_headers, monkeypatch):
     import app.routes.ai as ai
 
-    dataset_id = upload_dataset(client)
-    create_saved_analytics(client, monkeypatch, dataset_id)
+    dataset_id = upload_dataset(client, auth_headers)
+    create_saved_analytics(client, auth_headers, monkeypatch, dataset_id)
 
     class RateLimitError(Exception):
         status_code = 429
@@ -120,18 +129,19 @@ def test_ai_insights_handles_rate_limit(client, monkeypatch):
     monkeypatch.setattr(ai, "generate_business_insights", failing_ai)
 
     response = client.post(
-        f"/api/ai/datasets/{dataset_id}/insights"
+        f"/api/ai/datasets/{dataset_id}/insights",
+        headers=auth_headers
     )
 
     assert response.status_code == 429
     assert "rate limit" in response.json()["detail"].lower()
 
 
-def test_ai_insights_handles_unexpected_error(client, monkeypatch):
+def test_ai_insights_handles_unexpected_error(client, auth_headers, monkeypatch):
     import app.routes.ai as ai
 
-    dataset_id = upload_dataset(client)
-    create_saved_analytics(client, monkeypatch, dataset_id)
+    dataset_id = upload_dataset(client, auth_headers)
+    create_saved_analytics(client, auth_headers, monkeypatch, dataset_id)
 
     def failing_ai(analytics):
         raise Exception("Unexpected internal error")
@@ -139,14 +149,18 @@ def test_ai_insights_handles_unexpected_error(client, monkeypatch):
     monkeypatch.setattr(ai, "generate_business_insights", failing_ai)
 
     response = client.post(
-        f"/api/ai/datasets/{dataset_id}/insights"
+        f"/api/ai/datasets/{dataset_id}/insights",
+        headers=auth_headers
     )
 
     assert response.status_code == 502
     assert "could not generate insights" in response.json()["detail"]
 
 
-def test_ai_history_returns_404_for_missing_dataset(client):
-    response = client.get("/api/ai/datasets/99999/history")
+def test_ai_history_returns_404_for_missing_dataset(client, auth_headers):
+    response = client.get(
+        "/api/ai/datasets/99999/history",
+        headers=auth_headers
+    )
 
     assert response.status_code == 404

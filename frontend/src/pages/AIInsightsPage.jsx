@@ -1,11 +1,12 @@
-
-import { useEffect, useState } from "react";
-import axios from "axios";
+import { useCallback, useEffect, useState } from "react";
 import { Sparkles, Brain, RefreshCw } from "lucide-react";
-import "./AIInsightsPage.css";
 import ReactMarkdown from "react-markdown";
-
-const API = "http://127.0.0.1:8000/api";
+import api, {
+    extractErrorMessage,
+    getSelectedDatasetId,
+    setSelectedDatasetId,
+} from "../api";
+import "./AIInsightsPage.css";
 
 export default function AIInsightsPage() {
     const [history, setHistory] = useState([]);
@@ -17,63 +18,100 @@ export default function AIInsightsPage() {
     const [generating, setGenerating] = useState(false);
     const [error, setError] = useState("");
 
+    const loadAIHistory = useCallback(async (datasetId) => {
+        if (!datasetId) {
+            setHistory([]);
+            return;
+        }
+        try {
+            const response = await api.get(
+                `/api/ai/datasets/${datasetId}/history`
+            );
+            setHistory(response.data.history || []);
+        } catch (err) {
+            setHistory([]);
+            if (err.response?.status === 404) {
+                setSelectedDatasetId("");
+                setSelectedId("");
+                setError("The selected dataset is no longer available.");
+            }
+        }
+    }, []);
+
     useEffect(() => {
+        let cancelled = false;
+
         const loadDatasets = async () => {
             try {
-                const response = await axios.get(`${API}/datasets`);
+                const response = await api.get("/api/datasets");
                 const data = Array.isArray(response.data)
                     ? response.data
                     : response.data.datasets || [];
 
-                const ready = data.filter(item => item.status === "ready");
+                const ready = data.filter(
+                    (item) => item.status?.toLowerCase() === "ready"
+                );
+                if (cancelled) return;
+
                 setDatasets(ready);
 
                 if (ready.length > 0) {
-                    setSelectedId(String(ready[0].id));
+                    const stored = getSelectedDatasetId();
+                    const match = ready.find(
+                        (item) => String(item.id) === String(stored)
+                    );
+                    const nextId = match
+                        ? String(match.id)
+                        : String(ready[0].id);
+                    setSelectedId(nextId);
+                    setSelectedDatasetId(nextId);
+                } else {
+                    setSelectedId("");
+                    setSelectedDatasetId("");
                 }
-            } catch {
-                setError("Could not load your datasets.");
+            } catch (err) {
+                if (!cancelled) {
+                    setError(
+                        extractErrorMessage(err, "Could not load your datasets.")
+                    );
+                }
             } finally {
-                setLoadingDatasets(false);
+                if (!cancelled) {
+                    setLoadingDatasets(false);
+                }
             }
         };
 
-        loadDatasets();
+        void loadDatasets();
+        return () => {
+            cancelled = true;
+        };
     }, []);
 
     useEffect(() => {
         if (selectedId) {
-            loadAIHistory(selectedId);
-            setInsights("");
-            setSelectedHistoryId(null);
+            void loadAIHistory(selectedId);
         }
-    }, [selectedId]);
+    }, [selectedId, loadAIHistory]);
 
-
-    const loadAIHistory = async (datasetId) => {
-        try {
-            const response = await axios.get(
-                `${API}/ai/datasets/${datasetId}/history`
-            );
-
-            setHistory(response.data.history || []);
-        } catch (err) {
-            console.error("Could not load AI history:", err);
-            setHistory([]);
-        }
+    const handleDatasetChange = (nextId) => {
+        setSelectedId(nextId);
+        setSelectedDatasetId(nextId);
+        setInsights("");
+        setSelectedHistoryId(null);
+        setError("");
     };
 
-
     const generateInsights = async () => {
-        if (!selectedId) return;
+        if (!selectedId || generating) return;
 
         setGenerating(true);
         setError("");
         setInsights("");
 
         try {
-            const response = await axios.post(
-                `${API}/ai/datasets/${selectedId}/insights`
+            const response = await api.post(
+                `/api/ai/datasets/${selectedId}/insights`
             );
 
             setInsights(response.data.insights);
@@ -81,8 +119,10 @@ export default function AIInsightsPage() {
             await loadAIHistory(selectedId);
         } catch (err) {
             setError(
-                err.response?.data?.detail ||
-                "Unable to generate AI insights. Please try again."
+                extractErrorMessage(
+                    err,
+                    "Unable to generate AI insights. Please try again."
+                )
             );
         } finally {
             setGenerating(false);
@@ -108,21 +148,26 @@ export default function AIInsightsPage() {
 
             <div className="ai-control-card">
                 <div>
-                    <label>Select Dataset</label>
+                    <label htmlFor="ai-dataset-select">Select Dataset</label>
                     <select
+                        id="ai-dataset-select"
                         value={selectedId}
-                        onChange={(e) => {
-                            setSelectedId(e.target.value);
-                            setInsights("");
-                            setError("");
-                        }}
-                        disabled={loadingDatasets || datasets.length === 0}
+                        onChange={(e) => handleDatasetChange(e.target.value)}
+                        disabled={
+                            loadingDatasets ||
+                            datasets.length === 0 ||
+                            generating
+                        }
                     >
                         {datasets.length === 0 && (
-                            <option value="">No datasets available</option>
+                            <option value="">
+                                {loadingDatasets
+                                    ? "Loading datasets..."
+                                    : "No datasets available"}
+                            </option>
                         )}
 
-                        {datasets.map(dataset => (
+                        {datasets.map((dataset) => (
                             <option key={dataset.id} value={dataset.id}>
                                 {dataset.filename}
                             </option>
@@ -131,6 +176,7 @@ export default function AIInsightsPage() {
                 </div>
 
                 <button
+                    type="button"
                     className="ai-generate-btn"
                     onClick={generateInsights}
                     disabled={!selectedId || generating}
@@ -149,27 +195,37 @@ export default function AIInsightsPage() {
                 </button>
             </div>
 
-            {error && <div className="ai-error">{error}</div>}
+            {error && (
+                <div className="ai-error" role="alert">
+                    {error}
+                </div>
+            )}
 
             <div className="ai-result-card">
                 {!insights && !generating && (
                     <div className="ai-empty">
                         <Brain size={42} />
-                        <h2>Ready to understand your business?</h2>
+                        <h2>
+                            {datasets.length === 0 && !loadingDatasets
+                                ? "No ready datasets available"
+                                : "Ready to understand your business?"}
+                        </h2>
                         <p>
-                            Select a dataset and generate AI insights to
-                            discover findings, potential risks and
-                            actionable business recommendations.
+                            {datasets.length === 0 && !loadingDatasets
+                                ? "Upload a CSV file in Data Workspace and run Business Analytics before generating AI insights."
+                                : "Select a dataset and generate AI insights to discover findings, potential risks and actionable business recommendations."}
                         </p>
                     </div>
-
                 )}
 
                 <div className="ai-history-card">
                     <div className="ai-history-header">
                         <div>
                             <h2>Previous AI Insights</h2>
-                            <p>Revisit previously generated business recommendations.</p>
+                            <p>
+                                Revisit previously generated business
+                                recommendations.
+                            </p>
                         </div>
                         <span>{history.length} saved</span>
                     </div>
@@ -180,11 +236,15 @@ export default function AIInsightsPage() {
                         </p>
                     ) : (
                         <div className="ai-history-list">
-                            {history.map(item => (
+                            {history.map((item) => (
                                 <button
+                                    type="button"
                                     key={item.id}
-                                    className={`ai-history-item ${selectedHistoryId === item.id ? "active" : ""
-                                        }`}
+                                    className={`ai-history-item ${
+                                        selectedHistoryId === item.id
+                                            ? "active"
+                                            : ""
+                                    }`}
                                     onClick={() => {
                                         setInsights(item.insights);
                                         setSelectedHistoryId(item.id);
@@ -194,7 +254,9 @@ export default function AIInsightsPage() {
                                     <span>
                                         Insight #{item.id}
                                         <small>
-                                            {new Date(item.created_at).toLocaleString("en-IN")}
+                                            {new Date(
+                                                item.created_at
+                                            ).toLocaleString("en-IN")}
                                         </small>
                                     </span>
                                     <span>View →</span>
@@ -203,7 +265,6 @@ export default function AIInsightsPage() {
                         </div>
                     )}
                 </div>
-
 
                 {generating && (
                     <div className="ai-empty">

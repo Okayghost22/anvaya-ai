@@ -1,105 +1,144 @@
-
-import { useEffect, useState } from "react";
-import axios from "axios";
+import { useCallback, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import {
-    FileText, Download, RefreshCw, FilePlus2,
-    Clock, AlertCircle, CheckCircle2
+    FileText,
+    Download,
+    RefreshCw,
+    FilePlus2,
+    Clock,
+    AlertCircle,
+    CheckCircle2,
 } from "lucide-react";
+import api, {
+    extractErrorMessage,
+    getSelectedDatasetId,
+    setSelectedDatasetId,
+} from "../api";
 import "./ReportsPage.css";
-
-const API = "http://127.0.0.1:8000/api";
 
 function ReportsPage() {
     const [datasets, setDatasets] = useState([]);
     const [selectedId, setSelectedId] = useState("");
     const [reports, setReports] = useState([]);
     const [selectedReport, setSelectedReport] = useState(null);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [generating, setGenerating] = useState(false);
+    const [downloading, setDownloading] = useState(false);
     const [error, setError] = useState("");
     const [message, setMessage] = useState("");
 
-    useEffect(() => {
-        loadDatasets();
+    const viewReport = useCallback(async (reportId) => {
+        try {
+            setError("");
+            const response = await api.get(`/api/reports/${reportId}`);
+            setSelectedReport(response.data);
+        } catch (err) {
+            setError(
+                extractErrorMessage(err, "Could not open this report.")
+            );
+        }
     }, []);
 
-    useEffect(() => {
-        if (selectedId) {
-            loadReports(selectedId);
-        }
-    }, [selectedId]);
+    const loadReports = useCallback(
+        async (datasetId) => {
+            if (!datasetId) {
+                setReports([]);
+                setSelectedReport(null);
+                return;
+            }
+            try {
+                setError("");
+                setSelectedReport(null);
 
-    const loadDatasets = async () => {
+                const response = await api.get(
+                    `/api/reports/datasets/${datasetId}`
+                );
+
+                const history = response.data.reports || [];
+                setReports(history);
+
+                if (history.length > 0) {
+                    await viewReport(history[0].id);
+                }
+            } catch (err) {
+                setReports([]);
+                setError(
+                    extractErrorMessage(err, "Could not load report history.")
+                );
+            }
+        },
+        [viewReport]
+    );
+
+    const loadDatasets = useCallback(async () => {
         try {
             setLoading(true);
-            const response = await axios.get(`${API}/datasets`);
+            setError("");
+            const response = await api.get("/api/datasets");
 
             const data = Array.isArray(response.data)
                 ? response.data
                 : response.data.datasets || [];
 
             const ready = data.filter(
-                dataset => dataset.status?.toLowerCase() === "ready"
+                (dataset) => dataset.status?.toLowerCase() === "ready"
             );
 
             setDatasets(ready);
 
             if (ready.length > 0) {
-                setSelectedId(String(ready[0].id));
+                const stored = getSelectedDatasetId();
+                const match = ready.find(
+                    (item) => String(item.id) === String(stored)
+                );
+                const nextId = match
+                    ? String(match.id)
+                    : String(ready[0].id);
+                setSelectedId(nextId);
+                setSelectedDatasetId(nextId);
+            } else {
+                setSelectedId("");
+                setSelectedDatasetId("");
             }
         } catch (err) {
-            setError("Could not load datasets. Check the backend connection.");
+            setError(
+                extractErrorMessage(
+                    err,
+                    "Could not load datasets. Check the backend connection."
+                )
+            );
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
-    const loadReports = async (datasetId) => {
-        try {
-            setError("");
-            setSelectedReport(null);
+    useEffect(() => {
+        void loadDatasets();
+    }, [loadDatasets]);
 
-            const response = await axios.get(
-                `${API}/reports/datasets/${datasetId}`
-            );
-
-            const history = response.data.reports || [];
-            setReports(history);
-
-            if (history.length > 0) {
-                await viewReport(history[0].id);
-            }
-        } catch (err) {
-            setReports([]);
-            setError(
-                err.response?.data?.detail || "Could not load report history."
-            );
+    useEffect(() => {
+        if (selectedId) {
+            void loadReports(selectedId);
         }
-    };
+    }, [selectedId, loadReports]);
 
-    const viewReport = async (reportId) => {
-        try {
-            setError("");
-            const response = await axios.get(`${API}/reports/${reportId}`);
-            setSelectedReport(response.data);
-        } catch (err) {
-            setError(
-                err.response?.data?.detail || "Could not open this report."
-            );
-        }
+    const handleDatasetChange = (nextId) => {
+        setSelectedId(nextId);
+        setSelectedDatasetId(nextId);
+        setMessage("");
+        setError("");
     };
 
     const generateReport = async () => {
-        if (!selectedId) return;
+        if (!selectedId || generating) return;
 
         try {
             setGenerating(true);
             setError("");
             setMessage("");
 
-            const response = await axios.post(
-                `${API}/reports/datasets/${selectedId}`
+            const response = await api.post(
+                `/api/reports/datasets/${selectedId}`
             );
 
             setMessage("Business report generated successfully.");
@@ -108,20 +147,50 @@ function ReportsPage() {
             await viewReport(response.data.report_id);
         } catch (err) {
             setError(
-                err.response?.data?.detail || "Report generation failed."
+                extractErrorMessage(err, "Report generation failed.")
             );
         } finally {
             setGenerating(false);
         }
     };
 
-    const downloadReport = () => {
-        if (!selectedReport) return;
+    const downloadReport = async () => {
+        if (!selectedReport || downloading) return;
 
-        window.open(
-            `${API}/reports/${selectedReport.id}/download`,
-            "_blank"
-        );
+        try {
+            setDownloading(true);
+            setError("");
+
+            const response = await api.get(
+                `/api/reports/${selectedReport.id}/download`,
+                { responseType: "blob" }
+            );
+
+            const disposition =
+                response.headers?.["content-disposition"] || "";
+            const match = disposition.match(/filename="?([^"]+)"?/i);
+            const filename =
+                match?.[1] || `anvaya_report_${selectedReport.id}.md`;
+
+            const blobUrl = URL.createObjectURL(
+                new Blob([response.data], {
+                    type: "text/markdown;charset=utf-8",
+                })
+            );
+            const link = document.createElement("a");
+            link.href = blobUrl;
+            link.setAttribute("download", filename);
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(blobUrl);
+        } catch (err) {
+            setError(
+                extractErrorMessage(err, "Could not download this report.")
+            );
+        } finally {
+            setDownloading(false);
+        }
     };
 
     return (
@@ -149,13 +218,14 @@ function ReportsPage() {
                     <select
                         id="report-dataset"
                         value={selectedId}
-                        onChange={e => setSelectedId(e.target.value)}
+                        onChange={(e) => handleDatasetChange(e.target.value)}
+                        disabled={loading || datasets.length === 0 || generating}
                     >
                         {datasets.length === 0 && (
                             <option value="">No datasets available</option>
                         )}
 
-                        {datasets.map(dataset => (
+                        {datasets.map((dataset) => (
                             <option key={dataset.id} value={dataset.id}>
                                 {dataset.filename}
                             </option>
@@ -164,6 +234,7 @@ function ReportsPage() {
                 </div>
 
                 <button
+                    type="button"
                     className="generate-report-btn"
                     onClick={generateReport}
                     disabled={!selectedId || generating}
@@ -178,14 +249,14 @@ function ReportsPage() {
             </section>
 
             {error && (
-                <div className="report-alert error">
+                <div className="report-alert error" role="alert">
                     <AlertCircle size={17} />
                     {error}
                 </div>
             )}
 
             {message && (
-                <div className="report-alert success">
+                <div className="report-alert success" role="status">
                     <CheckCircle2 size={17} />
                     {message}
                 </div>
@@ -207,7 +278,9 @@ function ReportsPage() {
                                 <span>ARCHIVE</span>
                                 <h2>Report History</h2>
                             </div>
-                            <span className="report-count">{reports.length}</span>
+                            <span className="report-count">
+                                {reports.length}
+                            </span>
                         </div>
 
                         {reports.length === 0 ? (
@@ -215,13 +288,15 @@ function ReportsPage() {
                                 No reports generated for this dataset yet.
                             </div>
                         ) : (
-                            reports.map(report => (
+                            reports.map((report) => (
                                 <button
+                                    type="button"
                                     key={report.id}
-                                    className={`report-history-item ${selectedReport?.id === report.id
+                                    className={`report-history-item ${
+                                        selectedReport?.id === report.id
                                             ? "selected"
                                             : ""
-                                        }`}
+                                    }`}
                                     onClick={() => viewReport(report.id)}
                                 >
                                     <FileText size={18} />
@@ -231,8 +306,8 @@ function ReportsPage() {
                                             <Clock size={12} />
                                             {report.created_at
                                                 ? new Date(
-                                                    report.created_at
-                                                ).toLocaleString()
+                                                      report.created_at
+                                                  ).toLocaleString()
                                                 : "Date unavailable"}
                                         </small>
                                     </span>
@@ -251,11 +326,15 @@ function ReportsPage() {
                                     </div>
 
                                     <button
+                                        type="button"
                                         className="download-report-btn"
                                         onClick={downloadReport}
+                                        disabled={downloading}
                                     >
                                         <Download size={16} />
-                                        Download
+                                        {downloading
+                                            ? "Downloading..."
+                                            : "Download"}
                                     </button>
                                 </div>
 
