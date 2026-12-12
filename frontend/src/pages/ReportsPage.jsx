@@ -339,7 +339,7 @@ function ReportsPage() {
                                 </div>
 
                                 <div className="report-markdown">
-                                    <SafeMarkdown>
+                                    <SafeMarkdown key={selectedReport.id} paginateTables pageSize={10}>
                                         {selectedReport.content}
                                     </SafeMarkdown>
                                 </div>

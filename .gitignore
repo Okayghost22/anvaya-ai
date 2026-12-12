@@ -1,34 +1,109 @@
-
-# Python
+# ==========================================
+# PYTHON
+# ==========================================
 __pycache__/
 *.py[cod]
+*$py.class
+
 .venv/
 venv/
+ENV/
+env/
+
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
 !backend/.env.example
 
-# Node
-node_modules/
-dist/
-
-# IDE
-.vscode/
-.idea/
-
-# Logs and system files
-*.log
-.DS_Store
-
-# Generated data
-*.csv
-*.xlsx
-
-# QA & test artifacts
-test-results/
-backend/anvaya_test.db
-backend/uploads/
+# Python tooling
 .pytest_cache/
 backend/.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+
+# ==========================================
+# NODE / FRONTEND
+# ==========================================
+node_modules/
+dist/
+frontend/dist/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+
+# ==========================================
+# IDE / EDITORS
+# ==========================================
+.vscode/
+.idea/
+*.swp
+*.swo
+
+
+# ==========================================
+# LOGS / SYSTEM FILES
+# ==========================================
+*.log
+.DS_Store
+Thumbs.db
+
+
+# ==========================================
+# LOCAL DATABASES
+# ==========================================
+*.db
+*.sqlite
+*.sqlite3
+
+# Explicit test database
+backend/anvaya_test.db
+
+
+# ==========================================
+# USER UPLOADS
+# ==========================================
+backend/uploads/
+uploads/
+
+
+# ==========================================
+# GENERATED ML DATA
+# These are regenerated during the Docker build.
+# Do not ignore model artifacts (.pkl).
+# ==========================================
+backend/data/sample_business_data.csv
+backend/data/sample_business_data_v2.csv
+backend/data/processed/*.csv
+
+# Local generated spreadsheets
+*.xlsx
+
+
+# ==========================================
+# MODEL BACKUPS
+# Keep the four production .pkl files tracked.
+# ==========================================
 backend/models/backups/
+
+
+# ==========================================
+# QA / TEST OUTPUTS
+# ==========================================
+test-results/
+playwright-report/
+test-results.xml
+*.junit.xml
+
+
+# ==========================================
+# TEMPORARY FILES
+# ==========================================
+*.tmp
+*.bak
+*.orig

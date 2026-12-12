@@ -198,6 +198,11 @@ def test_live_sqlite_end_to_end_user_journey(
             page.get_by_role("button", name="Download").click()
         download = download_info.value
         assert download.suggested_filename.endswith(".md")
+        assert page.locator(".report-markdown table").count() >= 1
+        assert page.locator(".report-markdown pre code", has_text='"forecast"').count() == 0
+        downloaded_live_report = Path(download.path()).read_text(encoding="utf-8")
+        assert "```json" not in downloaded_live_report
+        assert "| Forecast Date | Predicted Revenue |" in downloaded_live_report
 
         # 6. Logout and sign back in
         page.get_by_role("button", name="Logout").click()

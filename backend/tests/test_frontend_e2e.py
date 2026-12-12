@@ -214,11 +214,18 @@ def mock_backend(page, overrides=None):
         override_key = f"{method} {path}"
         if override_key in overrides:
             spec = overrides[override_key]
-            route.fulfill(
-                status=spec.get("status", 200),
-                content_type="application/json",
-                body=json.dumps(spec.get("body", {})),
-            )
+            if "raw_body" in spec:
+                route.fulfill(
+                    status=spec.get("status", 200),
+                    headers=spec.get("headers", {}),
+                    body=spec["raw_body"],
+                )
+            else:
+                route.fulfill(
+                    status=spec.get("status", 200),
+                    content_type="application/json",
+                    body=json.dumps(spec.get("body", {})),
+                )
             return
 
         body = None
@@ -697,3 +704,163 @@ def test_safe_markdown_blocks_xss_and_javascript_links_mocked(page):
     safe_link = page.locator('.ai-output-content a[href="https://example.com"]')
     expect(safe_link).to_be_visible()
     expect(safe_link).to_have_attribute("rel", "noopener noreferrer")
+
+
+def test_reports_markdown_tables_pagination_and_download_completeness_mocked(page):
+    """[Mocked API] Verify GFM tables, 150-row pagination in preview, full download, and mobile table scroll."""
+    customer_rows = "\n".join(
+        f"| CUST_{i:04d} | Segment {i % 3} |" for i in range(1, 151)
+    )
+    rich_report = (
+        "# ANVAYA — Business Intelligence Report\n\n"
+        "**Dataset:** sales.csv\n\n"
+        "---\n\n"
+        "## Executive Summary\n\n"
+        "Performance summary across forecasting, customer segmentation, and anomalies.\n\n"
+        "## Sales Forecast\n\n"
+        "**Forecast Horizon:** 7 days\n"
+        "**Total Predicted Revenue:** ₹12,250.00\n\n"
+        "| Forecast Date | Predicted Revenue |\n"
+        "| --- | --- |\n"
+        "| 2026-01-01 | ₹1,000.00 |\n"
+        "| 2026-01-02 | ₹1,250.00 |\n"
+        "| 2026-01-03 | ₹1,500.00 |\n"
+        "| 2026-01-04 | ₹1,750.00 |\n"
+        "| 2026-01-05 | ₹2,000.00 |\n"
+        "| 2026-01-06 | ₹2,250.00 |\n"
+        "| 2026-01-07 | ₹2,500.00 |\n\n"
+        "## Customer Segmentation\n\n"
+        "### Segment Summary\n\n"
+        "| Segment | Customer Count | Average Revenue | Average Profit |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Segment 0 | 50 | ₹1,25,000.50 | ₹25,000.25 |\n"
+        "| Segment 1 | 50 | ₹42,000.00 | — |\n\n"
+        "### Customer Allocation Details\n\n"
+        "| Customer ID | Assigned Segment |\n"
+        "| --- | --- |\n"
+        f"{customer_rows}\n\n"
+        "## Anomaly Detection\n\n"
+        "### Anomaly Summary\n\n"
+        "| Metric | Value |\n"
+        "| --- | --- |\n"
+        "| Total Transactions | 200 |\n"
+        "| Normal Transactions | 199 |\n"
+        "| Detected Anomalies | 1 |\n"
+        "| Anomaly Rate | 0.50% |\n\n"
+        "### Detected Transaction Details\n\n"
+        "| Transaction ID | Date | Customer ID | Product | Category | Region | Revenue | Anomaly Score |\n"
+        "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+        "| TX_9001 | 2026-01-03 | CUST_0001 | Enterprise Pro | Electronics | West | ₹2,45,000.75 | 0.9123 |\n\n"
+        "## AI Business Insights\n\n"
+        "### Key Business Findings\n\n"
+        "| Finding | Supporting Metric | Business Meaning |\n"
+        "| --- | --- | --- |\n"
+        "| Segment concentration | ₹1,25,000.50 avg revenue | Retention focus |\n\n"
+        "- **High Priority:** Audit TX_9001 outlier.\n"
+    )
+
+    mock_backend(
+        page,
+        overrides={
+            "GET /api/reports/7": {
+                "status": 200,
+                "body": {
+                    "id": 7,
+                    "dataset_id": 1,
+                    "title": "Business Intelligence Report - sales.csv",
+                    "content": rich_report,
+                    "created_at": "2026-12-11T10:00:00",
+                },
+            },
+            "GET /api/reports/7/download": {
+                "status": 200,
+                "headers": {
+                    "Content-Type": "text/markdown; charset=utf-8",
+                    "Content-Disposition": 'attachment; filename="anvaya_report_7.md"',
+                    "Access-Control-Expose-Headers": "Content-Disposition",
+                },
+                "raw_body": rich_report,
+            },
+        },
+    )
+    authenticate_session(page)
+    page.goto(FRONTEND_URL + "/reports")
+
+    # Actual HTML tables rendered (never raw Markdown pipe rows)
+    tables = page.locator(".report-markdown table")
+    expect(tables).to_have_count(6)
+    expect(page.locator(".report-markdown th", has_text="Predicted Revenue")).to_be_visible()
+    expect(page.locator(".report-markdown th", has_text="Average Profit")).to_be_visible()
+    expect(page.locator(".report-markdown td", has_text="0.50%")).to_be_visible()
+    expect(page.locator(".report-markdown td", has_text="TX_9001")).to_be_visible()
+    expect(page.locator(".report-markdown th", has_text="Business Meaning")).to_be_visible()
+
+    # Compact pagination on 150-row Customer Allocation Details
+    expect(page.get_by_text("Showing 1–10 of 150 rows")).to_be_visible()
+    expect(page.locator(".report-markdown td", has_text="CUST_0010")).to_be_visible()
+    expect(page.locator(".report-markdown td", has_text="CUST_0015")).to_have_count(0)
+
+    page.get_by_role("button", name="Next").click()
+    expect(page.get_by_text("Showing 11–20 of 150 rows")).to_be_visible()
+    expect(page.locator(".report-markdown td", has_text="CUST_0015")).to_be_visible()
+
+    page.get_by_role("button", name="Show all (150)").click()
+    expect(page.get_by_text("Showing all 150 rows")).to_be_visible()
+    expect(page.locator(".report-markdown td", has_text="CUST_0150")).to_be_visible()
+
+    # Re-collapse before downloading to prove download ALWAYS contains all 150 rows
+    page.get_by_role("button", name="Paginate (10/page)").click()
+    expect(page.get_by_text("Showing 1–10 of 150 rows")).to_be_visible()
+
+    with page.expect_download() as download_info:
+        page.get_by_role("button", name="Download").click()
+    download = download_info.value
+    downloaded_text = Path(download.path()).read_text(encoding="utf-8")
+    assert "| CUST_0001 | Segment 1 |" in downloaded_text
+    assert "| CUST_0150 | Segment 0 |" in downloaded_text
+    assert "| TX_9001 |" in downloaded_text
+
+    # Mobile responsive table overflow check
+    page.set_viewport_size({"width": 390, "height": 844})
+    has_scroll_wrappers = page.evaluate(
+        "document.querySelectorAll('.report-markdown .md-table-wrap').length >= 6"
+    )
+    assert has_scroll_wrappers is True
+    page_overflow = page.evaluate(
+        "document.documentElement.scrollWidth <= window.innerWidth + 2"
+    )
+    assert page_overflow is True
+
+
+def test_ai_insights_renders_gfm_tables_safely_mocked(page):
+    """[Mocked API] Verify GFM tables inside AI Insights render as HTML tables with XSS blocked."""
+    ai_table_markdown = (
+        "# Key Business Findings\n\n"
+        "| Finding | Supporting Metric | Link |\n"
+        "| --- | --- | --- |\n"
+        "| Peak day | ₹25,000.00 | [Bad](javascript:alert(1)) |\n\n"
+        "<script>window.__aiTableXss = true;</script>"
+    )
+    mock_backend(
+        page,
+        overrides={
+            "POST /api/ai/datasets/1/insights": {
+                "status": 200,
+                "body": {
+                    "dataset_id": 1,
+                    "analysis_type": "ai_insights",
+                    "insights": ai_table_markdown,
+                    "status": "success",
+                },
+            }
+        },
+    )
+    authenticate_session(page)
+    page.goto(FRONTEND_URL + "/ai-insights")
+    page.get_by_role("button", name="Generate AI Insights").click()
+
+    expect(page.locator(".ai-output-content table")).to_have_count(1)
+    expect(page.locator(".ai-output-content th", has_text="Supporting Metric")).to_be_visible()
+    expect(page.locator(".ai-output-content td", has_text="₹25,000.00")).to_be_visible()
+    assert page.locator('.ai-output-content a[href^="javascript:"]').count() == 0
+    assert page.evaluate("Boolean(window.__aiTableXss)") is False

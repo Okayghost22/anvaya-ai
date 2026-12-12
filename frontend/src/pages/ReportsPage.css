@@ -219,7 +219,8 @@
 
 .report-markdown h1,
 .report-markdown h2,
-.report-markdown h3 {
+.report-markdown h3,
+.report-markdown h4 {
     font-family: Georgia, serif;
     color: #18232d;
     font-weight: 400;
@@ -228,11 +229,151 @@
 
 .report-markdown h1 {
     font-size: 28px;
+    margin: 0 0 14px;
 }
 
 .report-markdown h2 {
     font-size: 22px;
-    margin-top: 30px;
+    margin: 30px 0 12px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #ece5da;
+}
+
+.report-markdown h3 {
+    font-size: 17px;
+    margin: 22px 0 10px;
+}
+
+.report-markdown h4 {
+    font-size: 15px;
+    margin: 18px 0 8px;
+}
+
+.report-markdown p {
+    margin: 10px 0;
+}
+
+.report-markdown strong {
+    color: #18232d;
+}
+
+.report-markdown ul,
+.report-markdown ol {
+    margin: 10px 0 14px;
+    padding-left: 22px;
+}
+
+.report-markdown li {
+    margin-bottom: 6px;
+}
+
+.report-markdown blockquote {
+    margin: 14px 0;
+    padding: 10px 16px;
+    border-left: 3px solid #b96d4c;
+    background: #faf6ef;
+    color: #3f4a50;
+}
+
+.report-markdown .md-table-block {
+    margin: 14px 0 22px;
+    border: 1px solid #e6dfd4;
+    border-radius: 10px;
+    background: #fffefa;
+    overflow: hidden;
+}
+
+.report-markdown .md-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.report-markdown table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    line-height: 1.5;
+    text-align: left;
+}
+
+.report-markdown thead th {
+    background: #f5efe6;
+    color: #18232d;
+    font-weight: 600;
+    font-size: 12px;
+    letter-spacing: 0.03em;
+    padding: 11px 14px;
+    border-bottom: 1px solid #dfd6c8;
+    white-space: nowrap;
+}
+
+.report-markdown tbody td {
+    padding: 10px 14px;
+    border-bottom: 1px solid #eee8de;
+    color: #2f3a41;
+    vertical-align: top;
+    overflow-wrap: break-word;
+    max-width: 240px;
+}
+
+.report-markdown tbody tr:nth-child(even) {
+    background: #fcfaf5;
+}
+
+.report-markdown tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.report-markdown .md-table-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 14px;
+    background: #f8f4ec;
+    border-top: 1px solid #e6dfd4;
+    font-size: 12px;
+    color: #5d666b;
+}
+
+.report-markdown .md-table-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.report-markdown .md-page-indicator {
+    color: #18232d;
+    font-weight: 500;
+}
+
+.report-markdown .md-page-btn {
+    border: 1px solid #d5ccbe;
+    background: #fffdf9;
+    color: #18232d;
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.report-markdown .md-page-btn:hover:not(:disabled) {
+    background: #f2ebe0;
+    border-color: #b96d4c;
+}
+
+.report-markdown .md-page-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.report-markdown .md-page-toggle {
+    border-color: #c9a794;
+    color: #8f4d31;
 }
 
 .report-markdown pre {

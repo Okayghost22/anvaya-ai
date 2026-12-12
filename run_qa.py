@@ -252,6 +252,7 @@ def main() -> int:
             "tests/test_api.py",
             "tests/test_analytics_routes.py",
             "tests/test_ai_routes.py",
+            "tests/test_reports_routes.py",
             "tests/test_auth_and_ownership.py",
             "tests/test_database.py",
             "tests/test_ml_analytics.py",
