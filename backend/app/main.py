@@ -8,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -318,6 +318,22 @@ async def upload_dataset(
         "revenue_by_category": aggregate("Category")
     }
 
+def apply_dataset_cleaning(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.drop_duplicates().copy()
+
+    for column in df.select_dtypes(include="number").columns:
+        median = df[column].median()
+        if pd.notna(median):
+            df[column] = df[column].fillna(median)
+
+    for column in df.select_dtypes(
+        include=["object", "category"]
+    ).columns:
+        mode = df[column].mode()
+        fill_value = mode.iloc[0] if not mode.empty else "Unknown"
+        df[column] = df[column].fillna(fill_value)
+
+    return df
 
 @app.post("/api/clean")
 async def clean_dataset(
@@ -332,19 +348,8 @@ async def clean_dataset(
     original_missing = int(df.isna().sum().sum())
     original_duplicates = int(df.duplicated().sum())
 
-    df = df.drop_duplicates().copy()
-
-    for column in df.select_dtypes(include="number").columns:
-        median = df[column].median()
-        if pd.notna(median):
-            df[column] = df[column].fillna(median)
-
-    for column in df.select_dtypes(
-        include=["object", "category"]
-    ).columns:
-        mode = df[column].mode()
-        fill_value = mode.iloc[0] if not mode.empty else "Unknown"
-        df[column] = df[column].fillna(fill_value)
+    # Apply the shared cleaning pipeline.
+    df = apply_dataset_cleaning(df)
 
     remaining_missing = int(df.isna().sum().sum())
 
@@ -361,6 +366,37 @@ async def clean_dataset(
         "rows_removed": int(original_rows - len(df)),
         "cleaned_preview": preview.to_dict(orient="records")
     }
+
+
+@app.post("/api/clean/download")
+async def download_cleaned_dataset(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user)
+):
+    safe_filename = validate_file(file)
+    contents = await get_file_contents(file)
+    df = read_csv(contents)
+
+    # Use exactly the same cleaning pipeline.
+    df = apply_dataset_cleaning(df)
+
+    # Generate the cleaned CSV in memory.
+    csv_buffer = BytesIO()
+    df.to_csv(csv_buffer, index=False)
+    csv_buffer.seek(0)
+
+    download_filename = f"{Path(safe_filename).stem}_cleaned.csv"
+
+    return StreamingResponse(
+        csv_buffer,
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{download_filename}"'
+            )
+        }
+    )
+
 
 
 @app.get("/api/datasets")

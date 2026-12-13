@@ -144,6 +144,46 @@ function WorkspacePage() {
         }
     };
 
+
+    const handleDownloadCleaned = async () => {
+        if (!selectedFile || !cleanReport) return;
+
+        setError("");
+        setFeedback("");
+
+        try {
+            const formData = new FormData();
+            formData.append("file", selectedFile);
+
+            const response = await api.post(
+                "/api/clean/download",
+                formData,
+                { responseType: "blob" }
+            );
+
+            const blob = new Blob([response.data], {
+                type: "text/csv;charset=utf-8;"
+            });
+
+            const downloadUrl = window.URL.createObjectURL(blob);
+            const link = document.createElement("a");
+
+            link.href = downloadUrl;
+            link.download = `${selectedFile.name.replace(/\.csv$/i, "")}_cleaned.csv`;
+
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            window.URL.revokeObjectURL(downloadUrl);
+
+            setFeedback("Cleaned dataset downloaded successfully.");
+        } catch (err) {
+            setError("Unable to download the cleaned dataset. Please try again.");
+        }
+    };
+
+
     const handleSelectSavedDataset = (dataset) => {
         const idStr = String(dataset.id);
         setSelectedDatasetId(idStr);
@@ -371,6 +411,14 @@ function WorkspacePage() {
                                     <CheckCircle2 size={16} />
                                     Cleaning completed. Review the report above.
                                 </p>
+                                <button
+                                    type="button"
+                                    className="clean-button"
+                                    onClick={handleDownloadCleaned}
+                                >
+                                    <FileSpreadsheet size={16} />
+                                    Download Cleaned CSV
+                                </button>
                             </div>
                         )}
                     </div>
